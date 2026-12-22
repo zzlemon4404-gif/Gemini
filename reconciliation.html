@@ -1,0 +1,630 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><title>拾数盘点 · 差异对账</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111111'/%3E%3Cpath d='M8 10h16v3H8zm0 6h12v3H8zm0 6h8v3H8z' fill='%23ffffff'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f4f4;color:#111;font:14px/1.45 "Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#desktop{width:100%;min-height:100vh;display:flex;flex-direction:column}
+header,footer,.row,nav,.filters,.progress{display:flex;align-items:center}
+header{background:#111;color:#fff;height:52px;padding:0 16px;gap:14px}
+header .brand-wordmark{font-size:16px;font-weight:700;white-space:nowrap;flex-shrink:0;color:#fff;letter-spacing:.02em}
+nav{gap:4px;font-size:14px;flex-wrap:nowrap}
+nav a,nav span{color:#d0d0d0;text-decoration:none;padding:6px 12px;border-radius:4px;white-space:nowrap;flex-shrink:0}
+nav .on{background:#fff;color:#111;font-weight:700}
+nav a:hover{background:#2a2a2a;color:#fff}
+main{padding:12px 18px 10px;flex:1;min-height:0;display:flex;flex-direction:column}
+.row{gap:12px}
+.muted,small{color:#666}
+button,input,select{font:inherit;color:inherit;border:0;background:none;padding:0}
+button,select{cursor:pointer}
+button:focus-visible,input:focus,select:focus-visible{outline:2px solid #111;outline-offset:1px}
+.wrap{border:1px solid #d8d8d8;border-radius:4px;overflow:auto;background:#fff;flex:1;min-height:180px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{text-align:left;padding:6px 10px}
+th{position:sticky;top:0;z-index:2;background:#111;height:38px;color:#fff;font-size:13px;font-weight:700;white-space:nowrap}
+td{border-top:1px solid #ececec;font-size:13px;vertical-align:middle}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.code{display:block;color:#333;font:12px monospace;letter-spacing:.5px}
+.inline-barcode{display:block;width:154px;max-width:100%;margin:2px 0;padding:3px 4px;background:#fff;border:1px solid #ececec;border-radius:3px}
+.inline-barcode svg{display:block;width:100%;height:26px;cursor:zoom-in}
+.inline-barcode button{display:block;width:100%;text-align:center;white-space:nowrap;font:11px monospace;color:#333;padding-top:2px}
+.flag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:700;white-space:nowrap;border:1px solid #ccc;background:#f4f4f4;color:#222}
+.flag.loss{color:#b91c1c;border-color:#fca5a5;background:#fef2f2}
+.flag.gain{color:#166534;border-color:#86efac;background:#f0fdf4}
+.flag.warn{color:#92400e;border-color:#fcd34d;background:#fffbeb}
+.flag.blue{color:#111;border-color:#111;background:#111;color:#fff}
+.loss,.neg{color:#b91c1c}
+.gain{color:#166534}
+.warn-text{color:#92400e}
+.note{border-bottom:1px dashed #c8c8c8;display:block;width:100%;padding:4px 2px;font-size:13px;background:#fff}
+.special-btn{border:1px solid #ccc;border-radius:4px;padding:3px 8px;font-size:12px;background:#fff;white-space:nowrap}
+.special-btn.on{background:#111;color:#fff;border-color:#111}
+.special-on{font-size:12px;font-weight:700;color:#111}
+.special-row{background:#fafafa}
+.edit-info-btn{border:1px solid #bbb;border-radius:4px;padding:3px 8px;font-size:12px;background:#fff;white-space:nowrap}
+.edit-info-btn:hover,.special-btn:hover{background:#eee}
+.cell-editable{cursor:pointer;display:inline-block;min-width:24px;border-bottom:1px dashed transparent}
+.cell-editable:hover{border-bottom-color:#666}
+.cell-editor{width:100%;min-width:54px;border:1px solid #111;border-radius:3px;padding:2px 5px;background:#fff;color:#111;font-size:13px}
+#pop,#ask{color:#111;background:#fff;border:1px solid #ccc;box-shadow:0 12px 36px rgba(0,0,0,.18);border-radius:8px;padding:18px}
+#pop{position:absolute;z-index:20;text-align:center;min-width:420px;max-width:95vw}
+#pop svg{display:block;margin:12px auto 4px}
+#pop .num{font:18px monospace;letter-spacing:3px;margin-bottom:14px}
+#pop button,#ask button{border:1px solid #bbb;border-radius:4px;color:#111;padding:6px 12px;background:#fff;font-weight:500;white-space:nowrap}
+#pop button.primary,#ask button.primary{background:#111;border-color:#111;color:#fff}
+#pop .close{border:0;font-size:20px;line-height:1}
+#ask::backdrop{background:rgba(0,0,0,.38)}
+#ask{width:480px;max-width:94vw;max-height:80vh;overflow:auto}
+#ask h2{margin:0;font-size:18px}
+#ask p{margin:14px 0 18px;line-height:1.55}
+#ask input,#ask textarea{display:block;border:1px solid #bbb;border-radius:4px;padding:8px 10px;margin-top:6px;width:100%;background:#fff;color:#111}
+#ask .record{display:block;margin-top:8px;width:100%;padding:10px 12px;text-align:left;border:1px solid #ddd;border-radius:4px}
+#ask .record:hover{background:#f2f2f2}
+.event{padding:8px 0;border-bottom:1px solid #ececec;font-size:13px}
+.caption{font-size:12px;margin:8px 0 4px;color:#555;line-height:1.5}
+footer{flex-shrink:0;gap:12px;min-height:60px;padding:8px 18px;background:#111;color:#fff;border-top:1px solid #222;flex-wrap:wrap}
+footer .progress{gap:10px;font-size:13px;white-space:nowrap}
+.track{width:140px;background:#3a3a3a;height:8px;border-radius:4px;overflow:hidden}
+.track i{background:#fff;display:block;height:100%}
+.push{margin-left:auto}
+footer .muted{color:#cfcfcf;font-size:13px}
+footer .end{padding:8px 18px;background:#fff;color:#111;font-size:14px;border-radius:4px;font-weight:700;white-space:nowrap}
+footer .end:hover{background:#e5e5e5}
+.sync-stock{padding:8px 14px;background:#222;color:#fff;border:1px solid #666;border-radius:4px;font-weight:600;font-size:13px;white-space:nowrap}
+.sync-stock:hover{background:#333}
+.sync-stock[hidden]{display:none!important}
+.more-settings{position:relative}
+.more-settings>summary{list-style:none;display:inline-flex;align-items:center;cursor:pointer;padding:6px 12px;border:1px solid #666;border-radius:4px;color:#e5e5e5;font-size:13px;white-space:nowrap}
+.more-settings>summary::-webkit-details-marker{display:none}
+.more-settings-panel{position:absolute;left:0;bottom:calc(100% + 8px);z-index:30;display:grid;gap:8px;width:300px;padding:12px;border:1px solid #ccc;border-radius:6px;background:#fff;color:#111;box-shadow:0 10px 30px rgba(0,0,0,.22)}
+.more-settings-panel button{border:1px solid #ccc;border-radius:4px;padding:6px 10px;background:#fff;color:#111;text-align:left;font-size:13px}
+.more-settings-panel button:hover{background:#f0f0f0}
+.more-settings-panel small{color:#555;line-height:1.45;font-size:12px}
+#clearAll{background:#fef2f2;color:#b91c1c;border-color:#fca5a5;font-weight:700}
+@media print{#desktop,#ask,#pop button,#pop .actions{display:none!important}#pop{position:static;width:100%;box-shadow:none;border:0;min-width:0}#pop .row{justify-content:center}}
+</style>
+<link rel="stylesheet" href="app.css?v=bw7">
+<link rel="stylesheet" href="layout.css?v=bw7">
+<link rel="stylesheet" href="desktop-ui.css?v=8">
+<link rel="stylesheet" href="unify.css?v=26">
+<script>if(new URLSearchParams(location.search).get('embed')==='1'&&window.parent!==window)document.documentElement.classList.add('embedded-reconciliation');</script>
+</head>
+<body>
+<div id="desktop">
+  <header>
+    <span class="brand-wordmark">拾数盘点</span>
+    <nav aria-label="页面">
+      <a href="./index.html#floor">卖场工作台</a>
+      <a href="./index.html#inventory">实际库存</a>
+      <a href="./index.html#scan">扫码录入</a>
+      <a href="./index.html#ledger">账面库存</a>
+      <span class="on" aria-current="page">差异对账</span>
+      <a href="./index.html#records">盘点记录</a>
+    </nav>
+  </header>
+  <main>
+    <div id="recon-banner" class="recon-lifecycle-banner" hidden></div>
+    <div class="filter-bar recon-top-bar">
+      <form id="recon-search-form" class="page-search" role="search">
+        <input id="recon-search" type="search" aria-label="搜索差异或汇总" placeholder="品名、款号或条码">
+        <button type="submit">搜索</button>
+      </form>
+      <div class="recon-view-switch" role="tablist" aria-label="差异对账视图">
+        <button type="button" role="tab" data-recon-view="detail" aria-selected="true" class="active">差异明细</button>
+        <button type="button" role="tab" data-recon-view="summary" aria-selected="false">商品汇总</button>
+      </div>
+      <span class="row-stats stats">共 <b>0</b> SKU · 账面 <b>0</b> 件 · 已确认实盘 <b>0</b> 件 · 净差异 <b id="statDiff">0</b> · 异常/待核 <b id="statDiffItems">0</b> 项</span>
+      <button type="button" class="recon-export-btn" data-export-full title="导出使用说明、商品汇总、账面快照、完整盘点表、差异明细、异常项">导出完整六表 (.xlsx)</button>
+    </div>
+    <div class="tab-row"><div class="filters"></div></div>
+    <div class="category-filters cat-row cat-buttons" aria-label="按品类筛选"></div>
+    <div id="recon-detail-view" class="recon-panel">
+      <div class="wrap show-finance">
+        <table>
+          <colgroup id="cols"></colgroup>
+          <thead><tr id="head"></tr></thead>
+          <tbody id="body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="recon-summary-view" class="recon-panel" hidden></div>
+    <div class="caption" id="caption"></div>
+  </main>
+  <footer>
+    <details class="more-settings">
+      <summary aria-label="更多设置">⋯ 更多 / 设置</summary>
+      <div class="more-settings-panel">
+        <small><span class="live">账面已冻结</span> · <span id="sourceLabel">模拟数据</span></small>
+        <button type="button" id="scope"></button>
+        <button type="button" id="events">操作流水</button>
+        <button type="button" id="history">本轮与历史</button>
+        <button type="button" id="scan">扫码录入（F2）</button>
+        <button type="button" id="importGo">导入 Excel 表格</button>
+        <button type="button" data-export-full>导出完整六表 (.xlsx)</button>
+        <button type="button" data-export>导出当前差异明细 (.xlsx)</button>
+        <small>危险区：作废保留历史只读；清空仅删除当前档案数据，不影响其他历史归档。</small>
+        <button type="button" id="void">作废重开</button>
+        <button id="clearAll" type="button">清空当前档案数据</button>
+      </div>
+    </details>
+    <div class="progress">盘点进度<div class="track"><i style="width:0%"></i></div><b>0 / 0</b> SKU</div>
+    <span class="push muted"></span>
+    <button class="sync-stock" id="pauseBtn" type="button" hidden>暂停本轮</button>
+    <button class="sync-stock" id="syncStock" type="button" hidden>同步到实际库存</button>
+    <button class="sync-stock" id="nextRound" type="button" hidden>开启下一轮</button>
+    <button class="sync-stock" id="archiveExit" type="button" hidden>归档并退出档案</button>
+    <button class="sync-stock" id="blankNew" type="button" hidden>新建盘点</button>
+    <button class="end" type="button">结束本轮盘点</button>
+  </footer>
+</div>
+<section id="pop" hidden aria-label="条形码预览"></section>
+<dialog id="ask"></dialog>
+<script src="jszip.min.js"></script>
+<script src="stock.js?v=11"></script>
+<script src="summary.js?v=1"></script>
+<script src="export.js?v=11"></script>
+<script src="shared.js?v=12"></script>
+<script>
+'use strict';
+const columnOrder=[0,1,16,15,2,3,4,5,6,8,9,10,11,12,13,14];
+/* 放大金额与差额列宽，避免 Windows 缩放下截断（F-02） */
+const columnWidths=[78,170,96,210,110,74,78,74,84,126,84,126,150,104,130,82,92];
+const columnNames='类型 条码 品类 账面数量 实盘 差异 零售价 门店会员价 差异金额 进货价 差异成本 处理提示 异常标注 备注 操作 品名 款号'.split(' ');
+document.querySelector('#cols').innerHTML=columnOrder.map(i=>'<col style="width:'+columnWidths[i]+'px">').join('');
+document.querySelector('.wrap table').style.setProperty('width',columnWidths.reduce((a,b)=>a+b,0)+'px','important');
+document.querySelector('#head').innerHTML=columnOrder.map(i=>'<th class="'+(i===11?'hint':([3,4,5,6,7,8,9,10].includes(i)?'num':''))+'">'+columnNames[i]+'</th>').join('');
+
+const patterns={"0":"BaBbBb","1":"BbBaBb","2":"BbBbBa","3":"AbAbBc","4":"AbAcBb","5":"AcAbBb","6":"AbBbAc","7":"AbBcAb","8":"AcBbAb","9":"BbAbAc","10":"BbAcAb","11":"BcAbAb","12":"AaBbCb","13":"AbBaCb","14":"AbBbCa","15":"AaCbBb","16":"AbCaBb","17":"AbCbBa","18":"BbCbAa","19":"BbAaCb","20":"BbAbCa","21":"BaCbAb","22":"BbCaAb","23":"CaBaCa","24":"CaAbBb","25":"CbAaBb","26":"CbAbBa","27":"CaBbAb","28":"CbBaAb","29":"CbBbAa","30":"BaBaBc","31":"BaBcBa","32":"BcBaBa","33":"AaAcBc","34":"AcAaBc","35":"AcAcBa","36":"AaBcAc","37":"AcBaAc","38":"AcBcAa","39":"BaAcAc","40":"BcAaAc","41":"BcAcAa","42":"AaBaCc","43":"AaBcCa","44":"AcBaCa","45":"AaCaBc","46":"AaCcBa","47":"AcCaBa","48":"CaCaBa","49":"BaAcCa","50":"BcAaCa","51":"BaCaAc","52":"BaCcAa","53":"BaCaCa","54":"CaAaBc","55":"CaAcBa","56":"CcAaBa","57":"CaBaAc","58":"CaBcAa","59":"CcBaAa","60":"CaDaAa","61":"BbAdAa","62":"DcAaAa","63":"AaAbBd","64":"AaAdBb","65":"AbAaBd","66":"AbAdBa","67":"AdAaBb","68":"AdAbBa","69":"AaBbAd","70":"AaBdAb","71":"AbBaAd","72":"AbBdAa","73":"AdBaAb","74":"AdBbAa","75":"BdAbAa","76":"BbAaAd","77":"DaCaAa","78":"BdAaAb","79":"AcDaAa","80":"AaAbDb","81":"AbAaDb","82":"AbAbDa","83":"AaDbAb","84":"AbDaAb","85":"AbDbAa","86":"DaAbAb","87":"DbAaAb","88":"DbAbAa","89":"BaBaDa","90":"BaDaBa","91":"DaBaBa","92":"AaAaDc","93":"AaAcDa","94":"AcAaDa","95":"AaDaAc","96":"AaDcAa","97":"DaAaAc","98":"DaAcAa","99":"AaCaDa","100":"AaDaCa","101":"CaAaDa","102":"DaAaCa","103":"BaAdAb","104":"BaAbAd","105":"BaAbCb","106":"BcCaAaB"};
+const $=q=>document.querySelector(q),pop=$('#pop'),ask=$('#ask');
+const stamp=()=>new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'});
+const work=Store.load();Store.sync(work);if(!work.revision)Store.write(work);
+let db=work.rounds,round=db.at(-1),rows=[],locked=false,historical=false,allLines=false,paused=false;
+let activeArchiveName=work.archive?.name||'当前档案';
+let activeView='detail'; // 'detail' | 'summary'
+let type='全部',category='',catOptions=[],reconSearch='',specialOnly=false;
+let sumFilter='',sumSortBy='',sumSortDir='desc';
+
+const save=()=>{const ok=Store.write(work);notifyParent();return ok;};
+const log=text=>{round.events.push({time:stamp(),text});save();};
+const escapeText=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+function notifyParent(){
+  if(window.parent!==window){
+    try{parent.postMessage({shishuUpdated:true},location.origin);}catch{}
+  }
+}
+function goMain(page){
+  if(document.documentElement.classList.contains('embedded-reconciliation'))parent.postMessage({shishuNavigate:page},location.origin);
+  else location.assign('./index.html#'+page);
+}
+function pendingHoldIds(){
+  return historical?[]:(work.holds||[]).filter(h=>h.status==='pending').map(h=>h.id);
+}
+function computeCurrentSummary(opts={}){
+  return ShishuSummary.compute(round.items||[],{
+    category:opts.category??category,
+    query:opts.query??reconSearch,
+    specialFilter:opts.specialFilter??(activeView==='summary'?sumFilter:''),
+    pendingHoldIds:pendingHoldIds(),
+    categoryOrder:catOptions.filter(Boolean),
+    sortBy:opts.sortBy??sumSortBy,
+    sortDir:opts.sortDir??sumSortDir
+  });
+}
+
+function sync(){
+  const isLatestRound=round===work.rounds.at(-1)&&activeArchiveName===(work.archive?.name||'当前档案');
+  historical=!isLatestRound||!!round.archived||!!round.voided;
+  locked=!!round.end||!!round.archived||!!round.voided;
+  paused=!!round.paused&&!locked;
+  $('#sourceLabel').textContent=round.source||(work.isDemo?'模拟数据':'未导入');
+  const fullSum=ShishuSummary.compute(round.items||[],{pendingHoldIds:pendingHoldIds()});
+  const t=fullSum.allTotals;
+  const physicalKnown=(fullSum.allRows||[]).filter(n=>!n.isUnknown&&!n.isService);
+  const physicalDone=physicalKnown.filter(n=>!n.isUncounted&&!n.isPartial).length;
+
+  rows=(round.items||[]).filter(o=>!['相符'].includes(o.r[0]));
+  const stats=document.querySelectorAll('.stats b');
+  if(stats.length>=3){
+    stats[0].textContent=t.skuCount;
+    stats[1].textContent=t.bookQty;
+    stats[2].textContent=t.confirmedActualQty;
+  }
+  const sd=$('#statDiff');
+  const diffLabel=(t.netDiffQty>0?'+':'')+t.netDiffQty+(t.hasPending?'（另有待定）':'');
+  sd.textContent=diffLabel;
+  sd.classList.toggle('neg',t.netDiffQty<0);
+  sd.classList.toggle('gain',t.netDiffQty>0);
+  const anomalyCount=rows.length;
+  $('#statDiffItems').textContent=anomalyCount;
+
+  $('footer .progress b').textContent=physicalDone+' / '+physicalKnown.length;
+  $('footer .progress i').style.width=(physicalKnown.length?100*physicalDone/physicalKnown.length:0)+'%';
+  $('.live').textContent='第 '+round.id+' 轮 · '+(round.voided?'已作废 · 只读':round.archived?'已归档 · 只读':locked?'已结束 · 已冻结':paused?'已暂停':'进行中 · 账面已冻结');
+
+  $('#scan').hidden=locked||paused;
+  $('#void').hidden=!(isLatestRound&&!round.voided&&!round.archived&&(round.end||round.scans>0||(round.items||[]).length>0));
+  $('#scope').textContent=allLines?'只看异常项':'显示完整盘点表';
+  $('.end').textContent=historical?'返回最新一轮':locked?'已结束 · 已冻结':'结束本轮盘点';
+
+  const pauseBtn=$('#pauseBtn');
+  if(pauseBtn){
+    pauseBtn.hidden=!(isLatestRound&&!locked);
+    pauseBtn.textContent=paused?'继续盘点':'暂停本轮';
+  }
+  const syncBtn=$('#syncStock');
+  syncBtn.hidden=!(isLatestRound&&locked&&!round.voided&&!round.archived);
+  syncBtn.textContent=round.syncedAt?'已同步（'+round.syncedAt.slice(11,16)+'）':'同步到实际库存';
+  const nextBtn=$('#nextRound');
+  if(nextBtn)nextBtn.hidden=!(isLatestRound&&locked&&round.syncedAt&&!round.voided&&!round.archived);
+  const exitBtn=$('#archiveExit');
+  if(exitBtn)exitBtn.hidden=!(isLatestRound&&locked&&!round.voided&&!round.archived);
+  const blankNewBtn=$('#blankNew');
+  if(blankNewBtn)blankNewBtn.hidden=!(t.skuCount===0&&!round.source);
+
+  const banner=$('#recon-banner');
+  if(round.voided){
+    banner.hidden=false;
+    banner.className='recon-lifecycle-banner is-void';
+    banner.innerHTML='<strong>本轮已作废（只读）</strong> · 原因：'+escapeText(round.voidReason||'未填写')+' · 作废记录保留历史，不计入有效盘点结果。';
+  }else if(historical){
+    banner.hidden=false;
+    banner.className='recon-lifecycle-banner is-readonly';
+    banner.innerHTML='<strong>历史归档快照（只读）</strong> · '+escapeText(activeArchiveName)+' · 第 '+round.id+' 轮 · 冻结数据不受当前商品资料修改影响。';
+  }else if(locked){
+    banner.hidden=false;
+    banner.className='recon-lifecycle-banner is-frozen';
+    banner.innerHTML='<strong>本轮已结束并冻结</strong> · 普通扫码与编辑已锁定。'+(round.syncedAt?('已于 '+escapeText(round.syncedAt)+' 同步到实际库存，可开启下一轮或归档退出。'):'尚未同步到实际库存，请确认差异后点击底部「同步到实际库存」。');
+  }else if(paused){
+    banner.hidden=false;
+    banner.className='recon-lifecycle-banner is-paused';
+    banner.innerHTML='<strong>本轮已暂停</strong> · 进度已保留，普通扫码已暂停。<button type="button" class="banner-action" id="bannerResume">继续盘点</button>';
+    $('#bannerResume').onclick=()=>{Store.resumeRound(work);save();render();};
+  }else if(work.isDemo){
+    banner.hidden=false;
+    banner.className='recon-lifecycle-banner is-demo';
+    banner.innerHTML='<span>当前为<strong>模拟示例数据</strong>（含缺价、未盘、服务项与陌生商品样例，便于评审 PRD v1.3）。导入真实 Excel 或点「新建盘点」即可开始正式试用。</span>';
+  }else{
+    banner.hidden=true;
+  }
+
+  const servicePending=t.servicePendingSkus;
+  const parts=[
+    physicalDone<physicalKnown.length?'部分已盘 · 未盘不按零计差异':'实物已全部覆盖',
+    historical?'历史快照只读':locked?('结束于 '+(round.end||'')):paused?'已暂停，可续盘':'核对无误后点击「结束本轮盘点」冻结结果',
+    servicePending?('服务项 '+servicePending+' 项待处理（不纳入实物进度）'):'',
+    t.unknownSkus?('陌生商品 '+t.unknownSkus+' SKU 单列不计盈亏'):'',
+    (t.missingRetailSkus||t.missingCostSkus)?('缺价排除：零售'+t.missingRetailSkus+'/成本'+t.missingCostSkus+' SKU'):'',
+    round.syncedAt?('已同步 '+round.syncedAt):'',
+    '数据仅保存在本机浏览器'
+  ].filter(Boolean);
+  $('.caption').textContent=parts.join('　｜　');
+}
+
+function encode(code){
+  const ids=[104,...Array.from(code,c=>c.charCodeAt(0)-32)];
+  return [...ids,ids.reduce((v,n,i)=>v+n*(i||1),0)%103,106].map(k=>patterns[k]).join('');
+}
+function inlineBarcode(code){
+  let x=8,path='';const safeCode=/^[\x20-\x7e]{1,40}$/.test(code)?code:'';
+  if(!safeCode)return '<button class="code" title="查看条形码">'+escapeText(code)+'</button>';
+  for(const k of encode(safeCode)){const w=k.toLowerCase().charCodeAt(0)-96;if(k===k.toUpperCase())path+='M'+x+' 0h'+w+'v26h-'+w+'Z';x+=w}
+  return '<figure class="inline-barcode"><svg preserveAspectRatio="none" viewBox="0 0 '+(x+8)+' 26" role="img" aria-label="条形码 '+escapeText(code)+'"><rect width="100%" height="100%" fill="#ffffff"/><path d="'+path+'" fill="#111111"/></svg><button type="button" class="copy-code" title="点击复制条码数字"><span class="barcode-num">'+escapeText(code)+'</span><span class="barcode-copy-icon" aria-hidden="true">⧉</span></button></figure>';
+}
+
+function render(){
+  pop.hidden=true;
+  sync();
+  document.querySelectorAll('[data-recon-view]').forEach(b=>{
+    const on=b.dataset.reconView===activeView;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected',String(on));
+  });
+  $('#recon-detail-view').hidden=activeView!=='detail';
+  $('#recon-summary-view').hidden=activeView!=='summary';
+
+  const allItems=round.items||[];
+  catOptions=['',...[...new Set(allItems.map(o=>topCategory(o.r[2])))].sort((x,y)=>(x==='服务项'?1:x==='未填品类'?2:0)-(y==='服务项'?1:y==='未填品类'?2:0))];
+  if(category&&!catOptions.includes(category))category='';
+
+  if(activeView==='summary'){
+    const full=ShishuSummary.compute(allItems,{pendingHoldIds:pendingHoldIds(),categoryOrder:catOptions.filter(Boolean)});
+    const countsBySpecial={
+      '':full.allRows.length,
+      diff:full.allRows.filter(n=>n.isConfirmed&&n.diff!==0).length,
+      uncounted:full.allRows.filter(n=>n.isUncounted||n.isServicePending).length,
+      partial:full.allRows.filter(n=>n.isPartial).length,
+      missingPrice:full.allRows.filter(n=>n.isMissingAnyPrice).length,
+      service:full.allRows.filter(n=>n.isService).length,
+      unknown:full.allRows.filter(n=>n.isUnknown).length
+    };
+    $('.filters').innerHTML=[['','全部'],['diff','含差异'],['uncounted','含未盘/待处理'],['partial','部分/待核'],['missingPrice','含缺价'],['service','服务项'],['unknown','陌生商品']].map(([k,label])=>{
+      const on=sumFilter===k;
+      return '<button type="button" class="'+(on?'active':'')+'" aria-pressed="'+on+'" data-sum-filter="'+k+'">'+label+'<em>'+countsBySpecial[k]+'</em></button>';
+    }).join('');
+    $('.category-filters').innerHTML='<span class="cat-label">品类</span>'+catOptions.map(c=>{
+      const n=c?full.allRows.filter(r=>r.topCat===c).length:full.allRows.length;
+      return '<button type="button" class="cat-btn'+(category===c?' active':'')+'" data-cat="'+escapeText(c)+'" aria-pressed="'+(category===c)+'">'+escapeText(c||'全部品类')+' <b>'+n+'</b></button>';
+    }).join('')+(category||reconSearch||sumFilter?'<button type="button" class="cat-btn" id="clearSumFilter">重置筛选</button>':'');
+    const summary=computeCurrentSummary();
+    $('#recon-summary-view').innerHTML=ShishuSummary.renderSummaryTableHtml(summary,{clickable:true,sortBy:sumSortBy,sortDir:sumSortDir});
+    const clr=$('#clearSumFilter');if(clr)clr.onclick=()=>{category='';reconSearch='';sumFilter='';$('#recon-search').value='';render();};
+    $('footer .muted').textContent=historical?'历史快照只读':locked?'已结束 · 已冻结':('汇总 '+summary.byCategory.length+' 类 / '+summary.totals.skuCount+' SKU');
+    return;
+  }
+
+  /* 差异明细视图 */
+  const rq=reconSearch.toLowerCase();
+  const basePool=allLines?allItems:rows;
+  const subset=basePool.filter(o=>(!category||topCategory(o.r[2])===category)&&(!rq||[o.code,o.style,o.r[1],o.r[2]].some(v=>String(v||'').toLowerCase().includes(rq))));
+  const match=o=>type==='全部'||o.r[0]===type;
+  const visible=subset.filter(o=>match(o)&&(!specialOnly||o.r[8]==='特别标注'));
+  $('.filters').innerHTML=['全部','盘盈','盘亏','漏扫','差异待定','未处理','陌生商品'].map(t=>{
+    const active=t===type;
+    const pool=specialOnly?subset.filter(o=>o.r[8]==='特别标注'):subset;
+    const count=t==='全部'?pool.length:pool.filter(o=>o.r[0]===t).length;
+    return '<button type="button" class="'+(active?'active':'')+'" aria-pressed="'+active+'" data-filter="'+t+'">'+t+'<em>'+count+'</em></button>';
+  }).join('');
+  const catBase=basePool.filter(o=>match(o)&&(!specialOnly||o.r[8]==='特别标注'));
+  $('.category-filters').innerHTML='<span class="cat-label">品类</span>'+catOptions.map(c=>{
+    const count=c?catBase.filter(o=>topCategory(o.r[2])===c).length:catBase.length;
+    return '<button type="button" class="cat-btn'+(category===c?' active':'')+'" data-cat="'+escapeText(c)+'" aria-pressed="'+(category===c)+'">'+escapeText(c||'全部品类')+' <b>'+count+'</b></button>';
+  }).join('')+'<button type="button" class="cat-btn special-filter'+(specialOnly?' active':'')+'" data-special-filter aria-pressed="'+specialOnly+'" title="只看特别标注，再点取消">★ 特别标注 <b class="special-count">'+subset.filter(o=>match(o)&&o.r[8]==='特别标注').length+'</b></button>';
+
+  const readonlyRow=locked||paused||historical;
+  $('#body').innerHTML=visible.map(({i,code,style,memberPrice,markInvalidated,r:[t,title,cat,e,a,p,c,h,m,n]})=>{
+    const same=t==='相符';
+    const isUnknown=e==null||t==='陌生商品';
+    const isUnverified=isUnknown||t==='未处理'||t==='差异待定'||a==null;
+    const color=({盘亏:'loss',盘盈:'gain',漏扫:'warn',差异待定:'warn',未处理:'warn',陌生商品:'blue'})[t]||'';
+    const diff=isUnverified?null:a-e;
+    const money=v=>v==null?'—':v.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const change=v=>isUnknown?'<span class="muted">不计盈亏</span>':(diff===null?'待定':(v==null?'<span class="warn-text">待定（缺价）</span>':'<b class="'+color+(diff<0?' neg':'')+'">'+(diff>0?'+':'')+money(diff*v)+'</b>'));
+    const diffText=isUnknown?'<span class="muted">不计</span>':(diff===null?'待定':'<b class="'+color+(diff<0?' neg':'')+'">'+(diff>0?'+':'')+diff+'</b>');
+    const ce=(field,display,value)=>readonlyRow?display:'<span class="cell-editable" tabindex="0" role="button" title="点一下改" data-cell-edit data-code="'+escapeText(code)+'" data-field="'+field+'" data-value="'+escapeText(value??'')+'">'+display+'</span>';
+    const markCell=same?'—':readonlyRow?(m==='特别标注'?'<span class="special-on">★ 特别标注</span>':(markInvalidated?'<span class="warn-text">审核已失效</span>':'—')):'<button type="button" class="special-btn'+(m==='特别标注'?' on':'')+'" aria-pressed="'+(m==='特别标注')+'">'+(m==='特别标注'?'★ 已标注':(markInvalidated?'↻ 需重核':'☆ 特别标注'))+'</button>';
+    const cells=[
+      '<button type="button" class="flag '+color+'" data-flag-filter="'+t+'" title="只看'+t+'">'+t+'</button>',
+      inlineBarcode(code),
+      ce('category',escapeText(categoryPathText(cat,title)),topCategory(cat)),
+      ce('expected',e??'—',e??''),
+      ce('actual',a??'未盘',a??''),
+      diffText,
+      ce('retail',p==null?'缺价':money(p),p??''),
+      ce('memberPrice',money(memberPrice??null),memberPrice??''),
+      change(p),
+      ce('cost',c==null?'缺价':money(c),c??''),
+      change(c),
+      h,
+      markCell,
+      readonlyRow||same?'<div class="note" style="border:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"></div>':'<input class="note" aria-label="备注" placeholder="直接备注">',
+      readonlyRow?'<span class="muted">只读</span>':'<button type="button" class="edit-info-btn">改信息</button>',
+      ce('name',escapeText(title),title),
+      ce('style',escapeText(style||'—'),style||'')
+    ];
+    return '<tr data-id="'+i+'"'+(m==='特别标注'?' class="special-row"':'')+'>'+columnOrder.map(k=>'<td class="'+(k===11?'hint':([3,4,5,6,7,8,9,10].includes(k)?'num':''))+'">'+cells[k]+'</td>').join('')+'</tr>';
+  }).join('')||'<tr><td colspan="16" style="text-align:center;height:130px">没有符合筛选条件的记录　<button type="button" class="edit-info-btn" onclick="resetAll()">清除筛选</button></td></tr>';
+
+  document.querySelectorAll('tr[data-id]').forEach(tr=>{
+    const o=round.items[tr.dataset.id],note=tr.querySelector('.note');
+    if(!o)return;
+    if(note){
+      note.title=o.r[9]||'';
+      if(readonlyRow||o.r[0]==='相符'){
+        if(note.tagName==='INPUT'){note.value=o.r[9]||'';note.readOnly=true;}
+        else note.textContent=o.r[9]||'—';
+      }else{
+        note.value=o.r[9]||'';
+        note.oninput=()=>{note.title=o.r[9]=note.value;save();};
+        note.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter')note.blur();};
+      }
+    }
+    const flagBtn=tr.querySelector('[data-flag-filter]');if(flagBtn)flagBtn.onclick=()=>{type=type===flagBtn.dataset.flagFilter?'全部':flagBtn.dataset.flagFilter;render();};
+    const copyBtn=tr.querySelector('.copy-code');
+    if(copyBtn)copyBtn.onclick=()=>{if(navigator.clipboard?.writeText)navigator.clipboard.writeText(o.code).then(()=>{copyBtn.querySelector('.barcode-num').textContent=o.code+' 已复制';}).catch(()=>{});};
+    const bc=tr.querySelector('.inline-barcode svg')||tr.querySelector('.code');if(bc)bc.onclick=e=>preview(o,e.currentTarget);
+    const eb=tr.querySelector('.edit-info-btn');if(eb)eb.onclick=()=>{if(window.parent!==window)parent.postMessage({shishuEdit:o.code},location.origin);};
+    const sb=tr.querySelector('.special-btn');if(sb)sb.onclick=()=>{o.r[8]=o.r[8]==='特别标注'?'':'特别标注';o.markInvalidated=false;save();render();};
+  });
+  $('footer .muted').textContent=historical?'历史快照只读':locked?'已结束 · 已冻结':paused?'已暂停':('差异/待核 '+rows.length+' 项');
+}
+
+/* 单元格点改：仅进行中可编辑 */
+document.addEventListener('click',ev=>{
+  const viewBtn=ev.target.closest?.('[data-recon-view]');
+  if(viewBtn){activeView=viewBtn.dataset.reconView;render();return;}
+  const sumFilterBtn=ev.target.closest?.('[data-sum-filter]');
+  if(sumFilterBtn){sumFilter=sumFilterBtn.dataset.sumFilter;render();return;}
+  const sortBtn=ev.target.closest?.('[data-sum-sort]');
+  if(sortBtn){
+    const key=sortBtn.dataset.sumSort;
+    if(sumSortBy===key)sumSortDir=sumSortDir==='desc'?'asc':'desc';
+    else{sumSortBy=key;sumSortDir=key==='category'?'asc':'desc';}
+    render();return;
+  }
+  const catLink=ev.target.closest?.('[data-sum-cat]');
+  if(catLink&&activeView==='summary'){
+    category=catLink.dataset.sumCat||'';
+    activeView='detail';
+    type='全部';
+    allLines=true;
+    render();return;
+  }
+  const el=ev.target.closest?.('[data-cell-edit]');
+  if(!el||el.dataset.editing||ev.target.closest('input,select,button,a')||locked||paused||historical)return;
+  ev.preventDefault();el.dataset.editing='1';const old=el.innerHTML,{code,field,value}=el.dataset;
+  el.innerHTML=field==='category'
+    ?'<select class="cell-editor" aria-label="品类"><option value="">未填品类</option>'+catOptions.filter(Boolean).map(c=>'<option '+(c===value?'selected':'')+'>'+escapeText(c)+'</option>').join('')+'</select>'
+    :'<input class="cell-editor" value="'+escapeText(value)+'" aria-label="点改保存，Esc 取消">';
+  const input=el.querySelector('.cell-editor');input.focus();if(input.select)input.select();
+  let done=false;const finish=saveIt=>{if(done)return;done=true;
+    if(!saveIt){el.innerHTML=old;delete el.dataset.editing;return;}
+    if(window.parent!==window)parent.postMessage({shishuCellEdit:{code,field,value:input.value}},location.origin);
+    else{el.innerHTML=old;delete el.dataset.editing;}
+  };
+  input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();finish(true);}else if(e.key==='Escape'){e.preventDefault();finish(false);}});
+  input.addEventListener('blur',()=>finish(true));
+  if(input.tagName==='SELECT')input.addEventListener('change',()=>finish(true));
+},true);
+
+function resetAll(){type='全部';category='';specialOnly=false;sumFilter='';render();}
+$('.filters').onclick=e=>{
+  const t=e.target.closest('button')?.dataset.filter;if(!t)return;
+  type=t===type?'全部':t;render();
+};
+$('.category-filters').onclick=e=>{
+  if(e.target.closest('button[data-special-filter]')){specialOnly=!specialOnly;render();return;}
+  const b=e.target.closest('button[data-cat]');if(!b)return;
+  category=category===b.dataset.cat?'':b.dataset.cat;render();
+};
+$('#recon-search').oninput=e=>{reconSearch=e.target.value;render();};
+$('#recon-search-form').onsubmit=e=>{e.preventDefault();reconSearch=$('#recon-search').value;render();};
+
+function preview(o,btn){
+  let x=14,path='';
+  for(const k of encode(o.code)){const w=k.toLowerCase().charCodeAt(0)-96;if(k===k.toUpperCase())path+='M'+x+' 0h'+w+'v32h-'+w+'Z';x+=w}
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+(x+14)*3+'" height="96" viewBox="0 0 '+(x+14)+' 32" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path d="'+path+'"/></svg>';
+  pop.innerHTML='<div class="row"><strong>'+escapeText(o.r[1])+'</strong><button class="push close" aria-label="关闭">×</button></div>'+svg+'<div class="num">'+escapeText(o.code)+'</div><div class="row actions"><small>Code 128　·　模拟条码</small><button class="push zoom">放大</button><button class="save">保存图片</button><button class="primary">打印</button></div>';
+  pop.hidden=false;const b=btn.getBoundingClientRect();
+  function place(){pop.style.left=Math.max(8,Math.min(scrollX+b.left,innerWidth-pop.offsetWidth-12))+'px';pop.style.top=scrollY+(b.bottom+pop.offsetHeight+10<Math.max(innerHeight,900)?b.bottom+9:Math.max(8,b.top-pop.offsetHeight-9))+'px';}
+  place();$('.close').onclick=()=>{pop.hidden=true;btn.focus();};
+  $('.zoom').onclick=e=>{const big=e.target.textContent==='放大';$('#pop svg').style.width=(x+14)*(big?5:3)+'px';$('#pop svg').style.height=big?'160px':'96px';e.target.textContent=big?'缩小':'放大';place();};
+  $('.save').onclick=()=>{const a=document.createElement('a');a.href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg.replace('height="96"','height="126"').replace(' 32" shape',' 42" shape').replace('</svg>','<text x="50%" y="40" font-family="monospace" font-size="6" text-anchor="middle">'+escapeText(o.code)+'</text></svg>'));a.download=o.code+'.svg';a.click();};
+  $('#pop .primary').onclick=()=>window.print();
+}
+document.addEventListener('pointerdown',e=>{if(!pop.contains(e.target))pop.hidden=true;});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden)pop.hidden=true;});
+$('.wrap').onscroll=()=>pop.hidden=true;
+
+function modal(title,content){
+  ask.innerHTML='<div class="row"><h2>'+title+'</h2><button class="push" id="dismiss" aria-label="关闭">×</button></div>'+content;
+  $('#dismiss').onclick=()=>ask.close();if(!ask.open)ask.showModal();
+}
+function confirmBox(title,text,label,action){
+  modal(title,'<p>'+text+'</p><div class="row"><button class="push" id="cancel">返回</button><button class="primary" id="ok">'+label+'</button></div>');
+  $('#cancel').onclick=()=>ask.close();$('#ok').onclick=()=>{ask.close();action();};
+}
+$('#scope').onclick=()=>{allLines=!allLines;resetAll();};
+$('#scan').onclick=()=>{if(!locked&&!paused)goMain('scan');};
+document.addEventListener('keydown',e=>{if(e.key==='F2'&&!locked&&!paused){e.preventDefault();$('#scan').click();}});
+function openRound(r){ask.close();round=r;allLines=!!r.end;resetAll();}
+$('#history').onclick=()=>{
+  modal('本档案轮次记录',db.slice().reverse().map(r=>'<button class="record" data-round="'+r.id+'">'+(r.end||r.start||'').slice(0,10)+'　·　第 '+r.id+' 轮　'+(r.voided?'已作废（'+(r.voidReason||'无原因')+'）':r.archived?'已归档':r.end?'已结束 · 已冻结':r.paused?'已暂停':'进行中')+'</button>').join(''));
+  ask.querySelectorAll('.record').forEach(b=>b.onclick=()=>{const target=db.find(x=>String(x.id)===b.dataset.round);if(target)openRound(target);});
+};
+$('#events').onclick=()=>modal('第 '+round.id+' 轮操作流水',(round.events||[]).slice().reverse().map(e=>'<div class="event"><small>'+escapeText(e.time)+'</small><br>'+escapeText(e.text)+'</div>').join('')||'<p class="muted">暂无流水</p>');
+$('#importGo').onclick=()=>goMain('ledger');
+$('#clearAll').onclick=()=>confirmBox('清空当前档案数据？','仅清空当前档案的导入、扫码、挂单和记录，不影响历史归档，不能撤销。','继续清空',()=>confirmBox('再确认一次','真的清空当前档案数据吗？清空后不能撤销。','确认清空',()=>{Store.clearAll();goMain('floor');}));
+
+/* PRD v1.3 暂停/继续 */
+$('#pauseBtn').onclick=()=>{
+  if(locked||historical)return;
+  if(paused)Store.resumeRound(work);
+  else Store.pauseRound(work);
+  save();render();
+};
+
+/* PRD v1.3 作废重开（必须留作废原因，历史保留只读，不计有效结果） */
+$('#void').onclick=()=>{
+  modal('作废本轮并重开','<p>原轮次记录将永久保留为只读历史并标记为「已作废」，不计入有效盘点结果；重开后沿用当前冻结账面，从未盘开始。</p><label>作废原因（必填）<textarea id="voidReason" rows="2" maxlength="120" placeholder="例如：中途账面导入错误、漏扫严重需重盘"></textarea></label><div class="row" style="margin-top:16px"><button class="push" id="cancel">返回</button><button class="primary" id="ok">确认作废并重开</button></div>');
+  $('#cancel').onclick=()=>ask.close();
+  $('#ok').onclick=()=>{
+    const reason=($('#voidReason').value||'').trim()||'未填写原因';
+    ask.close();
+    Store.voidRound(work,reason);
+    Store.restart(work);
+    save();
+    db=work.rounds;
+    openRound(db.at(-1));
+  };
+};
+
+/* PRD v1.3 结束本轮（冻结快照、幂等不重复） */
+$('.end').onclick=()=>{
+  if(historical){activeArchiveName=work.archive?.name||'当前档案';db=work.rounds;openRound(db.at(-1));return;}
+  if(locked)return;
+  const sum=ShishuSummary.compute(round.items||[],{pendingHoldIds:pendingHoldIds()});
+  const t=sum.allTotals;
+  const warn=t.hasPending?'（注意：当前仍有未盘 '+t.uncountedSkus+' SKU'+(t.servicePendingSkus?' / 未处理服务项 '+t.servicePendingSkus+' 项':'')+(t.unknownSkus?' / 陌生商品 '+t.unknownSkus+' SKU':'')+'，这些项目在同步时不会被按零覆盖）':'';
+  confirmBox('结束本轮盘点？','确认后冻结本轮完整快照，普通扫码与编辑将锁定。'+warn+' 对账确认后再点「同步到实际库存」。','确认结束并冻结',()=>{
+    if(Store.endRound(work)){save();openRound(round);}
+  });
+};
+
+/* PRD v1.3 同步实际库存（仅完整已确认范围，幂等防重复入账） */
+function setActualTotal(p,target){
+  work.counts??={};work.unassigned??={};
+  const cur={...(work.counts[p.id]||{})},zones=Object.keys(cur);
+  const primary=zones.find(z=>cur[z]>0)||p.locations?.[0]||zones[0]||'racket';
+  let rest=target;const next={};
+  for(const z of zones){if(z===primary)continue;const n=Math.min(rest,cur[z]||0);if(n)next[z]=n;rest-=n;}
+  next[primary]=rest;work.counts[p.id]=next;work.unassigned[p.id]=0;
+}
+$('#syncStock').onclick=()=>{
+  if(round!==work.rounds.at(-1)||round.voided||round.archived)return;
+  if(!round.end)return modal('先结束本轮','<p>请先点击「结束本轮盘点」冻结结果，再同步到实际库存。</p><div class="row"><button class="push" id="cancel">知道了</button></div>');
+  const sum=ShishuSummary.compute(round.items||[],{pendingHoldIds:pendingHoldIds()});
+  const confirmed=sum.allRows.filter(n=>n.isConfirmed);
+  const skipped=sum.allRows.length-confirmed.length;
+  const alreadyMsg=round.syncedAt?('本轮已于 '+round.syncedAt+' 同步过一次。重复同步将按相同冻结实盘覆盖写入（不会累加）。'):'';
+  confirmBox(round.syncedAt?'重新同步确认':'同步到实际库存？',alreadyMsg+'将按已确认完整实盘更新 '+confirmed.length+' 个 SKU；其余 '+skipped+' 个未盘/待核/服务未处理/陌生商品保持当前实际库存不变，绝不按零覆盖。','确认同步',()=>{
+    const t=stamp();let n=0,keep=0,unknown=0;work.confirmedStock??={};
+    for(const item of sum.allRows){
+      if(!item.isConfirmed){if(item.isUnknown)unknown++;else keep++;continue;}
+      const p=Stock.products.find(x=>x.code===item.code);
+      if(!p){unknown++;continue;}
+      setActualTotal(p,item.actual);p.actual=item.actual;work.confirmedStock[item.code]=item.actual;n++;
+    }
+    work.confirmedAt=t;
+    if(!round.syncedAt){
+      round.syncedAt=t;
+      round.events.push({time:t,text:'同步到实际库存 · 已更新 '+n+' SKU'+(keep?' · '+keep+' 项保持原库存':'')+(unknown?' · 陌生 '+unknown+' SKU 未入账':'')});
+    }else{
+      round.events.push({time:t,text:'幂等复核同步 · 未重复累加（覆盖核验 '+n+' SKU）'});
+    }
+    save();render();
+  });
+};
+
+$('#nextRound').onclick=()=>{
+  if(round!==work.rounds.at(-1)||!round.end||round.voided||round.archived)return;
+  if(!round.syncedAt)return modal('先同步实际库存','<p>请先把本轮结果同步到实际库存，再开启下一轮。</p><div class="row"><button class="push" id="cancel">知道了</button></div>');
+  confirmBox('开启下一轮？','本轮归档保留只读，实际库存保持当前值；下一轮沿用当前账面，从零开始扫码。','开启下一轮',()=>{Store.nextRound(work);save();db=work.rounds;openRound(work.rounds.at(-1));});
+};
+
+$('#archiveExit').onclick=()=>{
+  if(round!==work.rounds.at(-1)||!round.end||round.voided||round.archived)return;
+  const unsyncedWarn=round.syncedAt?'':'<strong class="loss">提醒：本轮尚未同步到实际库存，归档后实际库存将保持不变。</strong><br>';
+  confirmBox('归档并退出档案？',unsyncedWarn+'本轮将保存为只读历史档案；长期商品资料、货位、已确认库存、人工分类、备注和未完挂单将保留，仅清理本轮工作区。','归档并退出',()=>{
+    Store.exitArchive(work);save();
+    if(window.parent!==window)window.parent.location.reload();else location.reload();
+  });
+};
+$('#blankNew').onclick=()=>{
+  if(window.parent!==window)window.parent.postMessage({shishuNewArchive:true},location.origin);
+  else goMain('floor');
+};
+
+/* 支持 ?archive=<id>&round=<id> 读取只读历史档案，或 ?round=<id> 打开当前档案轮次 */
+const qs=new URLSearchParams(location.search);
+const qsArchive=qs.get('archive');
+const qsRound=qs.get('round');
+if(qsArchive&&(work.archives||[]).some(a=>a.id===qsArchive)){
+  const arc=work.archives.find(a=>a.id===qsArchive);
+  activeArchiveName=arc.name||'历史档案';
+  db=arc.rounds||[];
+  round=db.find(r=>String(r.id)===qsRound)||db.at(-1)||round;
+  allLines=true;
+}else{
+  const chosen=db.find(r=>String(r.id)===qsRound);
+  if(chosen){round=chosen;allLines=!!chosen.end;}
+}
+if(qs.get('view')==='summary')activeView='summary';
+render();
+</script>
+<script>
+window.addEventListener('wheel',function(e){if(e.ctrlKey)e.preventDefault();},{passive:false});
+window.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&['+','-','=','0','_'].includes(e.key))e.preventDefault();});
+window.addEventListener('gesturestart',function(e){e.preventDefault();});
+window.addEventListener('gesturechange',function(e){e.preventDefault();});
+window.addEventListener('touchmove',function(e){if(e.touches&&e.touches.length>1)e.preventDefault();},{passive:false});
+</script>
+</body></html>
