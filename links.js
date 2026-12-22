@@ -232,16 +232,18 @@ function storeSku(){
   if(!chosenCategory){scanTip('请先选品类（从账面品类里选），补完名字品类价格才是新补录');$('unknown-category')?.focus();return;}
   const p={id,code,brand:String(f.brand).trim(),scanName:String(f.name).trim(),style:'',
     name:[f.brand,f.name].map(v=>String(v||'').trim()).filter(Boolean).join(' '),
-    retail,cost,expected:null,category:chosenCategory,locations:[defaultArea(chosenCategory)]};
+    retail,cost,expected:null,category:chosenCategory,locations:[]};
   const prev=stock.pending.find(u=>u.code===code)?.qty||0;
   if(n>99999){scanTip('件数超出范围，请核对');return;}
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   stock.pending=stock.pending.filter(u=>u.code!==code);
   products.push(p);stock.catalog.push(p);
   stock.productCategories??={};stock.productCategories[id]=p.category;if(pendingMeta.note){stock.productNotes??={};stock.productNotes[id]=pendingMeta.note;}
   if(stock.ledger)Stock.recordRoundScan(stock,id,n);else Stock.recordUnassigned(stock,id,n,'scan');
   stock.logs.unshift({id,mode:'note',from:'陌生商品建档',to:p.name+' · '+code+' · 零售 '+retail+' · 进货 '+(cost??'未填'),time:new Date().toISOString()});
   for(const row of stock.scanRows??[])if(row.code===code&&row.unknown){row.name=p.name;row.category=p.category;row.note=pendingMeta.note||row.note||'';row.unknown=false;row.book=null;}
-  missing='';resetScanEdit();save();renderScanner();renderFloor();focus('barcode');
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
+  missing='';resetScanEdit();renderScanner();renderFloor();focus('barcode');
   flash('已补录为真实商品「'+p.name+'」，标签新补录，已计入本轮，差异页按陌生商品列出');
 }
 function quickCreate(auto=false){
@@ -336,12 +338,13 @@ document.addEventListener('click',e=>{
  if(b.id==='scan-photo-close')setScanPreview('');
  if(b.id==='store-sku')storeSku();
  if(b.id==='prefs'){
- const d=panel('扫码设置','<label><input type="checkbox" id="autoVoice"> 陌生条码自动开启语音建档</label><p>使用浏览器语音服务，语音可能由浏览器服务商处理。</p>');$('autoVoice').checked=!!stock.autoVoice;$('autoVoice').onchange=e=>{stock.autoVoice=e.target.checked;save()}
+ const d=panel('扫码设置','<label><input type="checkbox" id="autoVoice"> 陌生条码自动开启语音建档</label><p>使用浏览器语音服务，语音可能由浏览器服务商处理。</p>');$('autoVoice').checked=!!stock.autoVoice;$('autoVoice').onchange=e=>{const prev=!!stock.autoVoice;stock.autoVoice=e.target.checked;if(!save()){stock.autoVoice=prev;e.target.checked=prev;}}
  }
  if(b.id==='places'){
  const d=panel('商品货位对应','<p>已有账面库存的货位请通过移动调整。</p>'+products.map((p,i)=>'<div class="entry">'+title(p)+'<select data-place="'+i+'"><option value="">选择货位</option>'+shelves.map(z=>opt(z,'',name(z))).join('')+'</select><span>'+p.locations.map(name).join('、')+'</span></div>').join(''));
  d.onchange=e=>{const p=products[e.target.dataset.place],z=e.target.value;if(!z)return;
- p.locations=Array.from(new Set([...countedLocations(p),z]));stock.catalog.find(o=>o.id===p.id).locations=p.locations;stock.logs.unshift({id:p.id,mode:'location',time:new Date().toISOString(),zone:z});save();renderInventory();d.close()}
+ const snap=typeof snapshotStock==='function'?snapshotStock():null;
+ p.locations=Array.from(new Set([...countedLocations(p),z]));stock.catalog.find(o=>o.id===p.id).locations=p.locations;stock.logs.unshift({id:p.id,mode:'location',time:new Date().toISOString(),zone:z});if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}renderInventory();d.close()}
  }
  if(b.dataset.restore){if(typeof ledgerEditable==='function'&&!ledgerEditable()){flash('当前是仅查看，切到「可更改」后再改。',true);return}ledgerReview=ledgerBatches()[Number(b.dataset.restore)];renderLedger()}
  if(b.id==='link-import'){

@@ -18,11 +18,16 @@ const Store=(()=>{
  function hasActiveWork(s){
    if(!s)return false;
    if((s.scanRows||[]).length>0||(s.pending||[]).length>0)return true;
-   const r=s.rounds?.at(-1);
-   if(!r||r.end||r.archived||r.voided)return false;
-   if(r.scanCounts&&Object.keys(r.scanCounts).length>0)return true;
-   if(s.ledger&&r.source)return true;
-   return false;
+   const activeRounds=(s.rounds||[]).filter(r=>r&&!r.end&&!r.archived&&!r.voided&&r.phase!=='idle');
+   if(!activeRounds.length)return false;
+   return activeRounds.some(r=>r.paused||(r.scanCounts&&Object.keys(r.scanCounts).length>0)||(s.ledger&&r.source));
+ }
+ function hasRealWorkspaceData(s){
+   if(!s||s.isDemo)return false;
+   return hasAnyWorkspaceData(s)||hasActiveWork(s);
+ }
+ function activeRoundCount(s){
+   return (s?.rounds||[]).filter(r=>r&&!r.end&&!r.archived&&!r.voided&&r.phase!=='idle').length;
  }
  function hasAnyWorkspaceData(s){
    return !!(s&&(s.ledger||(s.catalog||[]).length||(s.scanRows||[]).length||(s.pending||[]).length||Object.keys(s.counts||{}).length||Object.keys(s.confirmedStock||{}).length||(s.rounds||[]).some(r=>!r.archived&&(r.items||[]).length)));
@@ -91,11 +96,14 @@ const Store=(()=>{
     for(const o of rd.items||[]){
       const e=o.r[3],a=o.r[4];
       const isSvc=topCategory(o.r[2])==='服务项';
-      o.r[0]=e==null?'陌生商品':a===null?(isSvc?'未处理':e===0?'相符':(isReview?'漏扫':'未盘')):a>e?'盘盈':a<e?'盘亏':'相符';
+      o.r[0]=e==null?'陌生商品':a===null?(isSvc?'未处理':(isReview?'漏扫':'未盘')):a>e?'盘盈':a<e?'盘亏':'相符';
       o.r[8]=(o.r[8]&&o.r[8]!=='未标记')?'特别标注':'';
       o.done='';
     }
   }
+  // 排查旧档案重复进行中轮次：绝不擅自将真实未完成轮次标为完成，仅记录告警供界面提示
+  const activeCount=activeRoundCount(s);
+  s.activeRoundWarning=activeCount>1?('检测到 '+activeCount+' 个未完成轮次，请先在差异对账/盘点记录核对处理；不会擅自标记为完成。'):'';
   if(!s.rounds.length){
     if(s.cleared||s.empty||!s.ledger&&!(s.catalog||[]).length)s.rounds.push(makeStandbyRound(s));
     else start(s);
@@ -181,8 +189,10 @@ const Store=(()=>{
   r.paused=false;r.pausedAt='';
   r.phase='finished';
   r.end=now();r.endedAt=r.end;
+  r.archived=true;
   freezeRoundSnapshot(s,r);
-  r.events.push({time:r.end,text:'结束盘点 · 冻结完整快照（普通扫码与编辑已锁定）'});
+  r.events.push({time:r.end,text:'结束盘点并自动归档 · 冻结完整快照（普通扫码与编辑已锁定）'});
+  archiveSingleRound(s,r);
   return true;
  }
  function voidRound(s,reason){
@@ -263,7 +273,8 @@ const Store=(()=>{
   let updated=0,kept=0,unknown=0;
   for(const item of allRows){
     if(item.isUnknown){unknown++;continue;}
-    if(!item.isConfirmed){kept++;continue;}
+    // 第 9 条：账面零但未扫码 (actual == null) 或未确认项，绝不写入空值或覆盖原库存
+    if(!item.isConfirmed||item.actual==null||!Number.isFinite(item.actual)){kept++;continue;}
     const p=(s.catalog||[]).find(x=>x.code===item.code);
     if(!p){unknown++;continue;}
     // 只更新确认库存总数，不凭空修改/制造货位 counts！
@@ -369,7 +380,11 @@ const Store=(()=>{
   return s;
  }
  function newArchive(s,meta,opts={}){
-  // 若放弃草稿新建，不擅自标记完成或自动归档为空轮次
+  // 第 2 条：单人模式最多一个未完成任务；非强制放弃时拦截，绝不擅自标记完成或静默覆盖
+  if(!opts.forceDiscard&&!opts.archiveOld&&!s.isDemo&&hasActiveWork(s)){
+    lastWriteErr={code:'active_exists',message:'当前还有未完成的盘点任务，请先前往差异对账核对并结束，或显式选择放弃当前未完成盘点后再新建。'};
+    return null;
+  }
   return resetWorkspaceKeepMaster(s,meta,!!opts.archiveOld);
  }
  function exitArchive(s){
@@ -378,6 +393,11 @@ const Store=(()=>{
  }
  function loadDemo(s){
   if(typeof ShishuSummary==='undefined'||!ShishuSummary.demoSeed)return false;
+  // 第 5 条：禁止在已有正式商品/库存/货位/进行中任务的工作区载入模拟数据
+  if(hasRealWorkspaceData(s)){
+    lastWriteErr={code:'real_data_protected',message:'当前工作区已有正式商品、库存、货位或进行中盘点，禁止载入模拟数据覆盖。请先结束归档或清空五个工作页后再体验示例。'};
+    return false;
+  }
   const fresh=ShishuSummary.demoSeed();
   fresh.revision=(s.revision||0);
   // 保留用户已存在的真实历史归档（模拟数据与正式数据隔离，不删历史）
@@ -444,7 +464,7 @@ const Store=(()=>{
    const serviceDone=isService&&(r.serviceDone?.[p.id]||Stock.roundCount(s,p.id)!=null);
    const a=isService&&!serviceDone?null:Stock.roundCount(s,p.id);
    const hasHold=pendingHoldIds.has(p.id);
-   const kind=e==null?'陌生商品':hasHold&&a!=null?'差异待定':a===null?(isService?'未处理':e===0?'相符':(isReview?'漏扫':'未盘')):a>e?'盘盈':a<e?'盘亏':'相符';
+   const kind=e==null?'陌生商品':hasHold&&a!=null?'差异待定':a===null?(isService?'未处理':(isReview?'漏扫':'未盘')):a>e?'盘盈':a<e?'盘亏':'相符';
    const hint=({
      相符:'数量一致',
      盘亏:'扫到但少于账面，回架核对',
@@ -556,7 +576,7 @@ const Store=(()=>{
  return {
   key,load,sync,write,restart,nextRound,newArchive,archiveCurrent,exitArchive,
   loadDemo,pauseRound,resumeRound,setPhase,endRound,voidRound,finishRoundOnce,
-  freezeRoundSnapshot,clearAll,hasActiveWork,hasAnyWorkspaceData,makeStandbyRound,
+  freezeRoundSnapshot,clearAll,hasActiveWork,hasAnyWorkspaceData,hasRealWorkspaceData,activeRoundCount,makeStandbyRound,
   cash,model,
   writeFailed:()=>writeFailed,
   lastError:()=>lastWriteErr

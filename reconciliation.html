@@ -161,9 +161,9 @@ footer .end:hover{background:#e5e5e5}
 <dialog id="ask"></dialog>
 <script src="jszip.min.js"></script>
 <script src="stock.js?v=12"></script>
-<script src="summary.js?v=2"></script>
+<script src="summary.js?v=3"></script>
 <script src="export.js?v=12"></script>
-<script src="shared.js?v=13"></script>
+<script src="shared.js?v=14"></script>
 <script>
 'use strict';
 const columnOrder=[0,1,16,15,2,3,4,5,6,8,9,10,11,12,13,14];
@@ -275,7 +275,7 @@ function sync(){
 
   const stateEl=$('#reconStateText');
   if(stateEl){
-    stateEl.textContent=isIdle?'待机':round.voided?'已作废 · 只读':round.archived?'已归档 · 只读':locked?'已结束 · 已冻结':paused?'已暂停':phase==='reviewing'?'核对阶段（待核实）':'扫码阶段（账面已冻结）';
+    stateEl.textContent=isIdle?'待机':round.voided?'已作废 · 只读':(round.archived||locked)?'已归档 · 只读':paused?'已暂停':phase==='reviewing'?'核对阶段（待核实）':'扫码阶段（暂定 · 账面已冻结）';
   }
 
   const pauseBtn=$('#pauseBtn');
@@ -329,7 +329,11 @@ function sync(){
   }else if(work.isDemo){
     banner.hidden=false;
     banner.className='recon-lifecycle-banner is-demo';
-    banner.innerHTML='<span>当前为<strong>模拟示例数据</strong>（含缺价、未盘、服务项与陌生商品样例）。扫描完成后点「我扫完了」进入核对；导入真实 Excel 会与模拟数据隔离。</span>';
+    banner.innerHTML='<span>当前为<strong>模拟示例数据</strong>（'+((phase==='scanning')?'扫描阶段数据为暂定，扫完后点「我扫完了」进入核对':'核对阶段，请核实漏扫与差异')+'；导入真实 Excel 会与模拟数据隔离）。</span>';
+  }else if(phase==='scanning'){
+    banner.hidden=false;
+    banner.className='recon-lifecycle-banner is-demo';
+    banner.innerHTML='<span><strong>扫描阶段（暂定）</strong> · 当前已扫数据为暂定，未扫码显示「未盘」且不按零计差异；扫完请点右下角「我扫完了」进入核对。</span>';
   }else{
     banner.hidden=true;
   }
@@ -394,7 +398,7 @@ function render(){
     const summary=computeCurrentSummary();
     $('#recon-summary-view').innerHTML=ShishuSummary.renderSummaryTableHtml(summary,{clickable:true,sortBy:sumSortBy,sortDir:sumSortDir});
     const clr=$('#clearSumFilter');if(clr)clr.onclick=()=>{category='';reconSearch='';sumFilter='';$('#recon-search').value='';render();};
-    $('footer .muted').textContent=historical?'历史快照只读':locked?'已结束 · 已冻结':('汇总 '+summary.byCategory.length+' 类 / '+summary.totals.skuCount+' SKU');
+    $('footer .muted').textContent=historical?'历史快照只读':locked?'已归档 · 只读':('汇总 '+summary.byCategory.length+' 类 / '+summary.totals.skuCount+' SKU');
     return;
   }
 
@@ -436,7 +440,7 @@ function render(){
       inlineBarcode(code),
       ce('category',escapeText(categoryPathText(cat,title)),topCategory(cat)),
       ce('expected',e??'—',e??''),
-      ce('actual',a??'未盘',a??''),
+      ce('actual',a??unscannedLabel,a??''),
       diffText,
       ce('retail',p==null?'缺价':money(p),p??''),
       ce('memberPrice',money(memberPrice??null),memberPrice??''),
@@ -463,7 +467,7 @@ function render(){
         else note.textContent=o.r[9]||'—';
       }else{
         note.value=o.r[9]||'';
-        note.oninput=()=>{note.title=o.r[9]=note.value;save();};
+        note.oninput=()=>{const prev=o.r[9];o.r[9]=note.value;if(!save()){o.r[9]=prev;note.value=prev||'';}else note.title=o.r[9];};
         note.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter')note.blur();};
       }
     }
@@ -621,8 +625,11 @@ function runAction(act){
   else if(act==='go-scan')goMain('scan');
   else if(act==='go-ledger')goMain('ledger');
   else if(act==='load-demo'){
-    confirmBox('载入模拟示例数据？','将替换当前工作区为示例数据（已有真实历史记录会保留）。','确认载入',()=>{
+    if(Store.hasRealWorkspaceData(work)){showError(Store.lastError()?.message||'当前工作区已有正式数据，禁止用模拟数据覆盖。');return;}
+    confirmBox('载入模拟示例数据？','将替换当前示例工作区（已有真实历史记录会保留）。','确认载入',()=>{
+      const bk=structuredClone(work);
       if(Store.loadDemo(work)&&save()){db=work.rounds;round=db.at(-1);activeArchiveName=work.archive?.name||'当前档案';render();}
+      else{for(const k of Object.keys(work))delete work[k];Object.assign(work,bk);db=work.rounds;round=db.at(-1);showError(Store.lastError()?.message||'无法载入模拟数据。');}
     });
   }
 }
@@ -635,6 +642,7 @@ document.addEventListener('keydown',e=>{
 /* 独立访问时的右上角小齿轮菜单（iframe 内由父框架统一小齿轮驱动） */
 function renderReconGear(){
   const popEl=$('#recon-gear-popover');if(!popEl)return;
+  const realProtected=Store.hasRealWorkspaceData(work);
   popEl.innerHTML=[
     '<button type="button" class="gear-item" data-gact="toggle-scope">'+(allLines?'只看异常项':'显示完整盘点表')+'</button>',
     '<button type="button" class="gear-item" data-gact="show-events">操作流水</button>',
@@ -644,7 +652,7 @@ function renderReconGear(){
     '<hr class="gear-sep">',
     '<button type="button" class="gear-item" data-gact="export-full">导出六表 (.xlsx)</button>',
     '<button type="button" class="gear-item" data-gact="export-diff">导出当前差异明细 (.xlsx)</button>',
-    '<button type="button" class="gear-item" data-gact="load-demo">载入模拟示例数据</button>',
+    '<button type="button" class="gear-item'+(realProtected?' is-disabled':'')+'" data-gact="load-demo"'+(realProtected?' disabled title="正式工作区已有数据，禁止用模拟数据覆盖"':'')+'>载入模拟示例数据'+(realProtected?'（正式数据保护中）':'')+'</button>',
     (!isIdle&&!historical?'<button type="button" class="gear-item gear-danger" data-gact="void-round">作废本轮并重开</button>':''),
     '<hr class="gear-sep">',
     '<button type="button" class="gear-item gear-danger" data-gact="clear-all">清空五个工作页（保留历史）</button>'
@@ -682,20 +690,30 @@ if(standaloneNew)standaloneNew.onclick=()=>{
 /* 阶段切换与暂停/续盘 */
 $('#pauseBtn').onclick=()=>{
   if(locked||historical||isIdle)return;
+  const bk=structuredClone(work);
   if(paused){if(!Store.resumeRound(work))return;}
   else{if(!Store.pauseRound(work))return;}
-  if(save())render();
+  if(!save()){for(const k of Object.keys(work))delete work[k];Object.assign(work,bk);db=work.rounds;round=db.at(-1);return;}
+  render();
 };
 $('#finishScanBtn').onclick=()=>{
   if(locked||historical||paused||isIdle)return;
-  if(Store.setPhase(work,'reviewing')&&save()){type='全部';render();}
+  const bk=structuredClone(work);
+  if(Store.setPhase(work,'reviewing')){
+    if(!save()){for(const k of Object.keys(work))delete work[k];Object.assign(work,bk);db=work.rounds;round=db.at(-1);return;}
+    type='全部';render();
+  }
 };
 $('#backScanBtn').onclick=()=>{
   if(locked||historical||paused||isIdle)return;
-  if(Store.setPhase(work,'scanning')&&save()){type='全部';render();}
+  const bk=structuredClone(work);
+  if(Store.setPhase(work,'scanning')){
+    if(!save()){for(const k of Object.keys(work))delete work[k];Object.assign(work,bk);db=work.rounds;round=db.at(-1);return;}
+    type='全部';render();
+  }
 };
 
-/* 补充整改第 4 条：单步结束本轮盘点（原子冻结+自动归档+更新已确认库存+清理工作区，幂等防重复） */
+/* 补充整改第 4 条 / 最后一轮第 7 条：单步结束本轮盘点（原子冻结+自动归档+更新已确认库存+清理工作区，幂等防重复） */
 $('.end').onclick=()=>{
   if(historical){
     work=Store.load();Store.sync(work);
@@ -705,10 +723,14 @@ $('.end').onclick=()=>{
   }
   if(locked||isIdle)return;
   const sum=ShishuSummary.compute(round.items||[],{pendingHoldIds:pendingHoldIds()});
-  const confirmed=sum.allRows.filter(n=>n.isConfirmed).length;
+  const confirmed=sum.allRows.filter(n=>n.isConfirmed&&n.actual!==null).length;
+  const uncounted=sum.allRows.filter(n=>n.isUncounted).length;
+  const partial=sum.allRows.filter(n=>n.isPartial).length;
+  const svcPending=sum.allRows.filter(n=>n.isServicePending).length;
   const unknown=sum.allRows.filter(n=>n.isUnknown).length;
-  const kept=sum.allRows.length-confirmed-unknown;
-  const msg='将一次完成：<strong>冻结完整快照 → 自动归档至「盘点记录」→ 仅更新已确认库存 '+confirmed+' SKU → 清空扫码/账面/差异工作区</strong>。<br>保留原库存：'+kept+' SKU（未盘、待核、服务未处理）'+(unknown?' · 陌生商品 '+unknown+' SKU 不入账':'')+'；不会凭空分配货位。';
+  const kept=uncounted+partial+svcPending;
+  const scanWarn=phase==='scanning'?'<p class="warn-text"><strong>提示：当前仍在「扫描阶段（暂定）」，建议先点「我扫完了」进入核对确认。</strong>若直接结束，未盘/待核/服务未处理将全部保留原库存。</p>':'';
+  const msg=scanWarn+'将一次完成：<strong>冻结完整快照 → 自动归档至「盘点记录」→ 仅更新已确认库存 '+confirmed+' SKU → 清空扫码/账面/差异工作区</strong>。<br>保留原库存：'+kept+' SKU（未盘 '+uncounted+' · 部分/待核 '+partial+' · 服务待处理 '+svcPending+'）'+(unknown?' · 陌生商品 '+unknown+' SKU 不入账':'')+'；不会凭空分配货位。';
   confirmBox('结束本轮盘点？',msg,'确认结束并归档',()=>{
     const backup=structuredClone(work);
     const res=Store.finishRoundOnce(work);

@@ -12,11 +12,14 @@ let rangeAnchor = '';
 let undoRows = [];
 
 function rememberUndo(rows) {
-  undoRows = rows;
-  save();
+  const ok = save();
+  if (ok) undoRows = rows;
+  return ok;
 }
 
 function undoLast() {
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
+  const prevUndo=[...undoRows];
   const undone=[...undoRows];
   if (!Stock.undoEntries(stock,undoRows)) {
     flash('当前没有可撤销的改动');
@@ -24,8 +27,12 @@ function undoLast() {
   }
   undoRows = [];
   for(const row of undone)stock.scanRows=(stock.scanRows??[]).filter(r=>!(r.logTime===row.time&&r.code===item(row.id)?.code));
+  if(!save()){
+    if(snap&&typeof restoreStock==='function')restoreStock(snap);
+    undoRows=prevUndo;
+    return;
+  }
   draft=null;missing='';
-  save();
   show(page);
   if (detail.open && detailZone) renderDetails();
   if (page==='scan' && scannerOpen) {
@@ -300,6 +307,7 @@ function assignCategoryByDrag(ids,category,label){
   if(category&&!stockCategories().includes(category)&&!products.some(p=>productCategory(p)===category)){
     flash('这个品类不存在了，刷新后再拖。',true);return;
   }
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   let changed=0;
   for(const id of ids){
     const product=item(id);if(!product)continue;
@@ -312,7 +320,7 @@ function assignCategoryByDrag(ids,category,label){
     changed++;
   }
   if(!changed){flash(ids.length>1?'选中的商品已经都在「'+label+'」了':'已经在「'+label+'」了，不用挪');return;}
-  save();
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
   if(page==='ledger')renderLedger();else renderInventory();
   flash('已归到「'+label+'」：'+changed+' 款');
 }

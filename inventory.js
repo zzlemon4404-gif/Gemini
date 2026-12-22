@@ -57,9 +57,15 @@ function inventoryRowsAt(zone=''){
     const roundAct=service&&Stock.roundCount(stock,p.id)!=null?Stock.roundCount(stock,p.id):null;
     const actual=zone?count(stock,p.id,zone):(confirmedVal!==null?confirmedVal:(servicePending?null:(roundAct!==null?roundAct:total.amount)));
     const diff=zone?(expected===null||actual===null?null:actual-expected):(confirmedVal!==null&&expected!==null?confirmedVal-expected:(servicePending?null:(roundAct!==null&&expected!==null?roundAct-expected:total.diff)));
+    const shelfSum=zone?null:locations(stock,p).reduce((n,z)=>n+(count(stock,p.id,z)??0),0);
+    const locReview=!zone&&stock.pendingLocationReview?.[p.id]?Number(stock.pendingLocationReview[p.id]):0;
+    const locGap=!zone&&actual!==null&&shelfSum!==null?actual-shelfSum:0;
+    const locNote=locReview?`货位待核（需核减 ${locReview} 件）`:(locGap>0&&shelfSum>0?`待分配 ${locGap} 件`:(locGap>0&&!shelfSum?`待分配 ${locGap} 件`:(locGap<0?`货位待核（多记 ${-locGap} 件）`:'')));
+    const basePlace=pending?(assigned.length?`${location}、未放置区域`:'未放置区域'):(location||(actual!==null?'未分配货位':''));
+    const placeWithGap=locNote?(basePlace?`${basePlace} · ${locNote}`:locNote):basePlace;
     const status=p.expected==null?'陌生商品':servicePending?'未处理':actual===null?'未盘':(!zone&&pending&&confirmedVal===null)?'未放置':diff===null?'差异待定':diff>0?'超账面':'已盘';
     return {key:p.id,p,name:p.name,code:p.code,category:productCategory(p)||'未填品类',expected,real:actual,at:actual,diff,status,
-      partial:!zone&&confirmedVal===null&&total.coverage==='partial',pending,assigned,place,note:stock.productNotes?.[p.id]??''};
+      partial:!zone&&confirmedVal===null&&total.coverage==='partial',pending,assigned,place:placeWithGap,locGap,locReview,note:stock.productNotes?.[p.id]??''};
   });
   if(!zone)rows.push(...stock.pending.map(r=>({key:`unknown:${r.code}`,p:null,name:r.name||'陌生商品·待补信息',code:r.code,category:r.category||'未填品类',
     expected:null,real:null,at:r.qty??null,diff:null,status:'陌生商品',partial:false,pending:0,assigned:[],place:'未放置区域',note:r.note||''})));
@@ -163,9 +169,10 @@ function saveInventoryNote(form){
   const notes=stock.productNotes??={};
   const before=notes[id]??'';
   if(value!==before){
+    const snap=typeof snapshotStock==='function'?snapshotStock():null;
     notes[id]=value;
     stock.logs.unshift({id,zone:null,mode:'note',from:before,to:value,time:new Date().toISOString()});
-    save();
+    if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
     flash('备注已保存');
   }
   toggleInventoryNote(id,false);
@@ -199,13 +206,15 @@ function saveRenameProduct(form){
   const value=String(new FormData(form).get('name')??'').trim();
   if(!value){flash('品名不能为空。',true);focus('rename-input-'+id,true);return;}
   if(value===p.name){cancelRenameProduct(id);flash('品名没变');return;}
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   const before=p.name;
   p.name=value;p.scanName=value;
   const cat=stock.catalog?.find(o=>o.id===id);
   if(cat&&cat!==p){cat.name=value;cat.scanName=value;}
   stock.logs.unshift({id,zone:null,mode:'rename',from:before,to:value,time:new Date().toISOString()});
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
   renamingProduct='';
-  save();rerenderRenamePage();focusRenameName(id);
+  rerenderRenamePage();focusRenameName(id);
   flash('品名已保存：'+value);
 }
 
@@ -348,7 +357,9 @@ function saveInventoryDialog(form){
   const value=String(fields.get('value')??'').trim();
   const target=fields.get('zone');
   const error=message=>{$('stock-edit-error').textContent=message;};
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   const log=(product,from,to)=>stock.logs.unshift({id:product,zone:null,mode:'category',from,to,time:new Date().toISOString()});
+  let changedRow=null;
   if(mode==='stock-add-category'){
     if(!value||stockCategories().includes(value))return error('请输入一个新的品类名称。');
     stock.deletedCategories=(stock.deletedCategories??[]).filter(c=>c!==value);
@@ -364,11 +375,14 @@ function saveInventoryDialog(form){
     }
     if(mode==='stock-batch-category')checkedStock.clear();
   }else if(mode==='stock-edit'){
-    const changed=target==='pending'?Stock.recordUnassigned(stock,id,value,'edit'):Stock.commit(stock,{id,zone:target,value,mode:'edit'});
-    if(!changed)return error('请选择货位，输入 0 到 99999 的整数。');
-    rememberUndo([changed]);
+    changedRow=target==='pending'?Stock.recordUnassigned(stock,id,value,'edit'):Stock.commit(stock,{id,zone:target,value,mode:'edit'});
+    if(!changedRow)return error('请选择货位，输入 0 到 99999 的整数。');
   }
-  if(mode!=='stock-edit')save();
+  const ok=mode==='stock-edit'?rememberUndo([changedRow]):save();
+  if(!ok){
+    if(snap&&typeof restoreStock==='function')restoreStock(snap);
+    return error(Store.lastError()?.message||'保存失败，本次改动没有保存。');
+  }
   detail.close();
   renderInventory();
   if(id)focusStockRow(id);else focus('inventory-title');

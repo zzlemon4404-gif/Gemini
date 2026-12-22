@@ -35,9 +35,9 @@ const ShishuSummary = (() => {
     const covPartial = !!(coverageByCode && coverageByCode.get(code) === 'partial');
     const isServicePending = isService && !isUnknown && actual == null;
     const isPartial = !isUnknown && !isService && (kindRaw === '差异待定' || hasPendingHold || (covPartial && actual != null));
-    const isUncounted = !isUnknown && !isService && !isPartial && actual == null && expected !== 0;
-    const isConfirmed = !isUnknown && !isServicePending && !isPartial && !isUncounted;
-    const diff = isConfirmed ? ((actual ?? 0) - (expected ?? 0)) : null;
+    const isUncounted = !isUnknown && !isService && !isPartial && actual == null;
+    const isConfirmed = !isUnknown && !isServicePending && !isPartial && !isUncounted && actual !== null;
+    const diff = (isConfirmed && actual !== null && expected !== null) ? (actual - expected) : null;
     const isMissingRetail = !isUnknown && retail == null;
     const isMissingCost = !isUnknown && cost == null;
     const isMissingAnyPrice = isMissingRetail || isMissingCost;
@@ -105,7 +105,7 @@ const ShishuSummary = (() => {
     }
     if (n.isUncounted) {
       b.uncountedSkus++;
-      if (n.expected !== 0) b.anomalySkus++;
+      b.anomalySkus++;
       return;
     }
     if (n.isPartial) {

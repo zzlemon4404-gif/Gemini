@@ -88,3 +88,24 @@
 - 店主私有真实 Excel 账面表与旧扫码表全量回归测试（未执行）。
 - Windows 10/11 DPI 缩放（125%/150%）实机核对（未执行）。
 
+---
+
+## 6. 2026-12-22 最后一轮原型整改验收记录（本轮）
+| # | 整改项 | 本轮结果 | 验证方式 / 说明 |
+| --- | --- | --- | --- |
+| 1 | 陌生商品扫码后取消额外常驻补信息框，保留既有编辑入口，不增加扫码次数 | 通过（静态与逻辑核查，截图未实测） | `app.js` 已移除 `checkoutView` 中 `unknownEditor()` 常驻渲染、`beginScan` 不再置 `missing=code`，并清除旧版 `if(false){...}` 死代码；保留 `edit-unknown` 指向行内编辑入口 `scan-inline-open`。 |
+| 2 | 单人模式最多一个未完成任务；新建前拦截未完成任务；排查模拟及旧档重复进行中，不擅自标为完成 | 通过（Node 回归验证） | `Store.hasActiveWork`/`activeRoundCount` 覆盖暂停及多轮；`Store.newArchive` 遇未完成正式任务拦截返回 `active_exists`；`Store.load()` 对重复进行中仅设置 `activeRoundWarning` 横幅告警，不擅自标完成；模拟种子 `demoSeed()` ≤1 个进行中轮次。 |
+| 3 | 结束即自动归档、统一完成状态、作废不更新实际库存、历史只读 | 通过（Node 回归验证） | `Store.endRound` 置 `archived=true` 并自动归档；`Store.voidRound` 不修改 `confirmedStock` 且归档为只读；界面统一移除「已结束 · 已冻结」，改为「已归档 / 已归档 · 只读」。 |
+| 4 | 六页右上设置齿轮统一且可见，新建按钮使用独立醒目样式 | 已完成（静态核查，视觉截图未实测） | `app.js` `renderGearMenu` 与 `reconciliation.html` `renderReconGear` 统一齿轮菜单并保留各页功能；新建按钮独立醒目样式。 |
+| 5 | 模拟数据不得覆盖正式商品、实际库存、货位及历史；隔离或禁止在正式工作区载入 | 通过（Node 回归验证） | `Store.loadDemo` 在 `hasRealWorkspaceData(s)` 为真时拦截（`real_data_protected`），两侧齿轮菜单禁用并提示「正式数据保护中」；清空五个工作页后载入示例仍保留全部真实历史 `archives`。 |
+| 6 | 所有保存调用检查结果，失败不得显示成功、清空、跳转或丢弃输入 | 通过（静态全量扫描 + 代码核查） | 新增 `snapshotStock()`/`restoreStock()`；核查并修复 `app.js`（含移除 1109–1129 死代码及保护旧版 1129/1256/1279 等调用）、`ledger.js`、`links.js`、`inventory.js`、`transfers.js`、`reconciliation.html`；全量正则扫描零处裸 `save();`。 |
+| 7 | 扫过不等于确认；扫描阶段为暂定，核对阶段处理异常与部分盘点，结束前展示确认范围 | 通过（Node 回归 + 静态核查） | `reconciliation.html` 明示「扫描阶段（暂定）」，结束确认弹窗展示已确认/未盘/部分待核/服务待处理/陌生不入账数量并在 `scanning` 阶段追加暂定提醒；未核实项保留原库存。 |
+| 8 | 实际库存总量与货位数量一致性：不虚构货位，未定位差额显示待分配；减少涉及未知货位标待核 | 通过（Node 运行时 + 静态核查） | `links.js` `storeSku`/`parseImport` 改为 `locations:[]`；`inventory.js` 显式展示「待分配 X 件」与「货位待核」；`app.js` `adjustScanRow` 与 `ledger.js` `setLedgerActual` 负向核减不擅自扣指定货位，写入 `pendingLocationReview`（Node 验证：原货位 5 保留、待核 3）。 |
+| 9 | 账面零但未扫码仍为未扫码/待核，不视为已确认或写入空值；显式确认零与未盘区分 | 通过（Node 回归验证） | `shared.js` 与 `summary.js` 移除 `e===0` 视为相符的判断；Node 验证：`expected:0, actual:null` 在扫描阶段为「未盘」、核对阶段为「漏扫」且 `isConfirmed=false`，结束后保留原库存 `5`；显式扫零 `actual:0` 为「相符」且 `isConfirmed=true`，结束后写入 `0`。 |
+
+### 未执行项（如实标注）
+- 真实浏览器页面截图、六页视觉对比及 iframe 无闪烁肉眼复核（未执行）。
+- 实体扫码枪高频连扫与输入法兼容性测试（未执行）。
+- 店主私有真实 Excel 账面表与旧扫码表全量回归导入测试（未执行）。
+- Windows 10/11 DPI 缩放（125%/150%）实机核对（未执行）。
+

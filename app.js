@@ -47,6 +47,16 @@ let recordSearch='',recordDate='',recordModeFilter='',selectedArchiveId='',selec
 let recordSumSort='',recordSumDir='desc',recordSumSpecial='';
 let detailZone=null,selectedItem='',edit='',timer,backFromDialog=null;
 const detail=$('detail');
+function snapshotStock(){
+  try{return structuredClone(stock);}catch{return JSON.parse(JSON.stringify(stock));}
+}
+function restoreStock(snap){
+  if(!snap)return;
+  for(const k of Object.keys(stock))delete stock[k];
+  Object.assign(stock,snap);
+  if(stock.catalog)products.splice(0,products.length,...stock.catalog);
+  paintBalance();
+}
 function save(){
   paintBalance();
   const ok=Store.write(stock);
@@ -157,7 +167,11 @@ function openNewArchiveForm(a,hasCur,discardUnfinished){
     const name=String($('archive-form').elements.name.value||'').trim();
     const date=String($('archive-form').elements.date.value||todayStr());
     if(!name){$('archive-error').textContent='请填写盘点名称。';return;}
-    Store.newArchive(stock,{name,date},{archiveOld:false});
+    const created=Store.newArchive(stock,{name,date},{archiveOld:false,forceDiscard:!!discardUnfinished});
+    if(!created){
+      $('archive-error').textContent=Store.lastError()?.message||'当前还有未完成的盘点任务，请先处理后再新建。';
+      return;
+    }
     if(!Store.write(stock)){
       $('archive-error').textContent=Store.lastError()?.message||'保存失败，请检查存储空间或冲突。';
       return;
@@ -309,11 +323,12 @@ function renderGearMenu(){
       '<hr class="gear-sep">'
     );
   }
+  const realProtected=Store.hasRealWorkspaceData(stock);
   const common=[
     `<label class="gear-item file-label${editable?'':' is-disabled'}"${editable?'':' title="仅查看不能导入，先在账面库存页切到可更改"'}>导入 Excel 表格<input type="file" data-import-file accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"${editable?'':' disabled'}></label>`,
     '<button type="button" class="gear-item" data-export-full>导出六表 (.xlsx)</button>',
     '<button type="button" class="gear-item" data-export>导出 Excel (.xlsx)</button>',
-    '<button type="button" class="gear-item" data-action="load-demo">载入模拟示例数据</button>',
+    `<button type="button" class="gear-item${realProtected?' is-disabled':''}" data-action="load-demo"${realProtected?' disabled title="正式工作区已有数据，禁止用模拟数据覆盖"':''}>载入模拟示例数据${realProtected?'（正式数据保护中）':''}</button>`,
     '<hr class="gear-sep">',
     '<button type="button" class="gear-item" data-action="backup">备份全部数据 (.json)</button>',
     '<label class="gear-item file-label">恢复备份<input type="file" data-restore-file accept=".json,application/json"></label>',
@@ -524,7 +539,14 @@ function adjustScanRow(row,delta){
   if(c)r.scanCounts[prod.id]=c;else delete r.scanCounts[prod.id];
   if(stock.ledger)return true;
   stock.unassigned??={};let v=(stock.unassigned[prod.id]||0)+delta;
-  if(v<0){/* 已分配到货位的部分同步扣，自动校准总数 */let need=-v;v=0;const counts=stock.counts[prod.id]||{};for(const z of Object.keys(counts)){const take=Math.min(counts[z]||0,need);counts[z]-=take;need-=take;if(!need)break;}}
+  if(v<0){
+    // 第 8 条：减少数量涉及未知货位时不擅自扣指定货位；仅扣未分配数并标记货位待核
+    const need=-v;
+    v=0;
+    stock.pendingLocationReview??={};
+    stock.pendingLocationReview[prod.id]=(Number(stock.pendingLocationReview[prod.id])||0)+need;
+    stock.logs.unshift({id:prod.id,zone:null,mode:'note',from:'货位数量待核',to:'减少 '+need+' 件涉及已分配货位，请到实际库存/卖场核对，未自动扣除指定货位',time:new Date().toISOString()});
+  }
   if(v>99999)return false;
   stock.unassigned[prod.id]=v;return true;
 }
@@ -627,8 +649,9 @@ function checkoutView(){
   const serviceBtn=svcItems.length?'<button type="button" class="service-main-btn'+(svcPending?' has-pending':'')+'" data-action="service-open" title="服务项不用扫码，点开填实盘数量">服务项处理'+(svcPending?'<span class="hold-count-badge">'+svcPending+'</span>':'')+'</button>':'';
   const holdBtn=orders?'<button type="button" class="hold-main-btn has-pending" data-action="holds" title="有挂单等着核实，点开处理">挂单未核实<span class="hold-count-badge">'+orders+'</span></button>':'<button type="button" class="hold-main-btn" data-action="holds" title="先拿货、后开单时用">新建挂单</button>';
   const workRow='<div class="scan-work-row">'+form+scanTalkPhoto()+holdBtn+serviceBtn+pauseBtn+'</div>';
-  return statusBanner+phaseBar+'<section class="scan-compact-log" aria-label="本轮扫码记录">'+scanRowsView()+'</section>'
-    +'<div class="scan-compact-input scan-hero">'+workRow+(missing?unknownEditor():'')+'</div>';
+  const multiActiveWarn=stock.activeRoundWarning?`<div class="scan-paused-banner is-frozen"><span>${safe(stock.activeRoundWarning)}</span>${btn('去盘点记录核对','records','','primary')}</div>`:'';
+  return multiActiveWarn+statusBanner+phaseBar+'<section class="scan-compact-log" aria-label="本轮扫码记录">'+scanRowsView()+'</section>'
+    +'<div class="scan-compact-input scan-hero">'+workRow+'</div>';
 }
 function applyScanEditToProduct(p){
   const f=ensureScanEdit(),changes=[];
@@ -689,9 +712,12 @@ async function importOldScan(file){
       }
     }
   }
+  const snapImp=snapshotStock();
   round.scanImports.push({fingerprint,name:file.name,time:new Date().toISOString(),rows:imported});
   round.events.push({time:new Date().toISOString(),text:'导入旧扫码表 '+file.name+' · '+imported+' 行'+(unknown?' · 陌生 '+unknown:'')+(skippedService?' · 跳过服务项 '+skippedService:'')});
-  Store.sync(stock);save();renderScanner();renderFloor();focus('barcode');
+  Store.sync(stock);
+  if(!save()){restoreStock(snapImp);return;}
+  renderScanner();renderFloor();focus('barcode');
   flash('已导入旧扫码表 '+imported+' 行；实盘已按表更新'+(unknown?'；陌生商品 '+unknown+' 件单列':'')+(skippedService?'；服务项 '+skippedService+' 行需单独处理':''),false,true);
 }
 function beginScan(code){
@@ -704,37 +730,44 @@ function beginScan(code){
   scanNotice=null;
   const p=Stock.match(code);
   if(!p){
+    const snapU=snapshotStock();
     let pending=stock.pending.find(u=>u.code===code);
     if(pending){if(pending.qty>=99999){flash('数量超出范围。',true);return;}pending.qty++;}
     else{Stock.deferCode(stock,code,1);pending=stock.pending.find(u=>u.code===code);}
     stock.logs.unshift({zone:null,code,qty:1,mode:'unmatched',time:new Date().toISOString()});
     recordScanRow({qty:1,code,name:pending.name||'',category:pending.category||'未填品类',note:pending.note||'',cumulative:pending.qty,book:null,unknown:true});
-    missing=code;draft=null;scanNotice={type:'unmatched',text:code+' 是陌生商品·待补信息，已记累计 '+pending.qty+' 件'};
-    if(page!=='scan')show('scan');showScanner();save();focus('barcode');
-    flash('陌生商品已记一行 · 待补信息，累计 '+pending.qty+' 件',true,false);return;
+    if(!save()){restoreStock(snapU);return;}
+    // 第 1 条：陌生商品扫码后不再弹出额外常驻补信息框；如需补录可点列表中「改信息」
+    missing='';draft=null;scanNotice={type:'unmatched',text:code+' 是陌生商品·待补信息，已记累计 '+pending.qty+' 件（可点列表中「改信息」补录）'};
+    if(page!=='scan')show('scan');showScanner();focus('barcode');
+    flash('陌生商品已记一行 · 累计 '+pending.qty+' 件（可点「改信息」补录，不会重复计数）',true,false);return;
   }
   if(isServiceProduct(p)){draft=null;missing='';if(page!=='scan')show('scan');showScanner();showServicePanel();flash('「'+p.name+'」是服务项，不用扫码，在服务项处理里填实盘数量');return;}
   missing='';
+  const snapScan=snapshotStock();
   const row=stock.ledger?Stock.recordRoundScan(stock,p.id,1):Stock.recordUnassigned(stock,p.id,1,unassigned(stock,p.id)?'append':'scan');
   if(!row){flash('数量超出范围。',true);return;}
   addRoundScanCount(p,1);
-  draft={id:p.id,qty:1,repeat:false};scanEdit=scanEditFromProduct(p);scanEditKey='id:'+p.id;scanEditDirty=false;
   const total=Stock.roundCount(stock,p.id)??0,expected=roundExpected(stock,p);
-  scanNotice=expected!=null&&total>expected?{type:'over',text:`${p.name}累计已录 ${total} 件，超过账面 ${expected} 件，已进差异对账。`}:null;
   recordScanRow({qty:1,code:p.code,name:p.name,category:stock.productCategories?.[p.id]||p.category,cumulative:total,book:expected,unknown:false,logTime:row.time});
-  rememberUndo([row]);save();
+  if(!save()){restoreStock(snapScan);return;}
+  draft={id:p.id,qty:1,repeat:false};scanEdit=scanEditFromProduct(p);scanEditKey='id:'+p.id;scanEditDirty=false;
+  scanNotice=expected!=null&&total>expected?{type:'over',text:`${p.name}累计已录 ${total} 件，超过账面 ${expected} 件，已进差异对账。`}:null;
+  undoRows=[row];
   if(page!=='scan')show('scan');showScanner();focus('barcode');
   flash(`已记一行 · ${p.name} 累计 ${total} · 账面 ${expected??'—'}`,false,true);
 }
 function submitScan(action){
   if(!draft)return;
+  const snapSub=snapshotStock();
   const row=stock.ledger?Stock.recordRoundScan(stock,draft.id,draft.qty):Stock.recordUnassigned(stock,draft.id,draft.qty,unassigned(stock,draft.id)?'append':'scan');
   if(!row){flash('请输入 1 到 99999 件，并核对录入方式。',true);return;}
   const p=item(draft.id);addRoundScanCount(p,Number(draft.qty)||1);
   const total=Stock.roundCount(stock,p.id)??0,expected=roundExpected(stock,p);
-  scanNotice=expected!=null&&total>expected?{type:'over',text:`${p.name}累计已录 ${total} 件，超过账面 ${expected} 件，已进差异对账。`}:null;
   recordScanRow({qty:Number(draft.qty)||1,code:p.code,name:p.name,category:stock.productCategories?.[p.id]||p.category,cumulative:total,book:expected,unknown:false,logTime:row.time});
-  rememberUndo([row]);draft=null;resetScanEdit();renderScanner();renderFloor();focus('barcode');flash(`已手动追加，本轮累计 ${total} 件`,false,true);
+  if(!save()){restoreStock(snapSub);return;}
+  scanNotice=expected!=null&&total>expected?{type:'over',text:`${p.name}累计已录 ${total} 件，超过账面 ${expected} 件，已进差异对账。`}:null;
+  undoRows=[row];draft=null;resetScanEdit();renderScanner();renderFloor();focus('barcode');flash(`已手动追加，本轮累计 ${total} 件`,false,true);
 }
 
 function openDialog(html){
@@ -839,13 +872,15 @@ function saveServicePanel(form){
     entries.push([p,v]);
   }
   if(!entries.length){$('service-error').textContent='先填至少一项实盘数量再保存。';return;}
+  const snapSvc=snapshotStock();
   let same=0,diff=0;
   for(const [p,v] of entries){
     round.scanCounts[p.id]=v;round.serviceDone[p.id]=true;
     stock.logs.unshift({id:p.id,zone:null,before:p.expected,after:v,mode:'service',time:new Date().toISOString()});
     if(v===p.expected)same++;else diff++;
   }
-  save();detail.close();renderScanner();renderFloor();focus('barcode');
+  if(!save()){restoreStock(snapSvc);$('service-error').textContent=Store.lastError()?.message||'保存失败，本次服务项改动没有保存。';return;}
+  detail.close();renderScanner();renderFloor();focus('barcode');
   flash('服务项已保存：'+same+' 项和账面一致'+(diff?'，'+diff+' 项不一样，已进差异对账':'')+(servicePendingCount()?'，还剩 '+servicePendingCount()+' 项未处理':'，全部处理完'));
 }
 const operations={location:"货位对应",undo:'撤销',scan:'扫码录入',append:'追加录入',recount:'重新录入',edit:'修改账面库存',allocate:'分配货位',transfer:'库内转移','hold-create':'保存挂单','hold-apply':'核实计入','hold-billed':'登记京东补单','hold-cancelled':'取消挂单',unmatched:'登记陌生商品',service:'服务项处理',note:'编辑备注',category:'更改品类',rename:'改品名'};
@@ -876,7 +911,7 @@ function roundStats(r,pendingHoldIds=[]){
   const profit=diffItems.reduce((v,o)=>v+((o.r[4]??0)-(o.r[3]??0))*(o.r[5]||0),0);
   return {items,skuCount:items.length,styleCount:0,book:known.reduce((v,o)=>v+(o.r[3]||0),0),actual:items.reduce((v,o)=>v+(o.r[4]||0),0),partialQty:0,uncountedSkus:0,unknownSkus:0,servicePendingSkus:0,diffItems,netDiff:0,profit,missingRetail:0,pending};
 }
-function roundStatus(r){return r.voided?'已作废':r.archived?'已归档':(r.end||r.endedAt)?'已结束 · 已冻结':r.paused?'已暂停':'进行中'}
+function roundStatus(r){return r.voided?'已作废':(r.archived||r.end||r.endedAt)?'已归档':r.paused?'已暂停':r.phase==='reviewing'?'核对中':'进行中'}
 function allArchiveEntries(){
   const list=[];
   const curId=stock.archive?.id||'CURRENT';
@@ -884,7 +919,7 @@ function allArchiveEntries(){
   const hasCur=!!(curRounds.some(r=>(r.items||[]).length||r.source));
   if(hasCur){
     const lastR=curRounds.at(-1);
-    const st=lastR?.voided?'已作废':lastR?.archived?'已归档':lastR?.end?'已结束':lastR?.paused?'已暂停':lastR?.phase==='reviewing'?'核对中':'进行中';
+    const st=lastR?.voided?'已作废':(lastR?.archived||lastR?.end)?'已归档':lastR?.paused?'已暂停':lastR?.phase==='reviewing'?'核对中':'进行中';
     list.push({
       id:curId,isCurrent:true,
       name:stock.archive?.name||(stock.isDemo?'当前盘点（模拟数据）':'当前盘点'),
@@ -903,7 +938,7 @@ function allArchiveEntries(){
     const rs=(a.rounds||[]).filter(r=>r&&r.phase!=='idle');
     if(!rs.length)continue;
     const lastR=rs.at(-1);
-    const st=rs.every(r=>r.voided)?'已作废':lastR?.archived||a.archivedAt?'已归档':lastR?.end?'已结束':'进行中';
+    const st=rs.every(r=>r.voided)?'已作废':(lastR?.archived||a.archivedAt||lastR?.end)?'已归档':'进行中';
     list.push({
       id:a.id,isCurrent:false,
       name:a.name||'未命名盘点',
@@ -1071,27 +1106,6 @@ document.addEventListener('submit',e=>{
   if(f.id==='service-form'){saveServicePanel(f);return;}
   if(f.id==='scan-form'){beginScan($('barcode').value);return;}
   if(f.id==='unknown-meta-form'){storeSku();return;}
-  if(false){
-    const u=stock.pending.find(x=>x.code===missing);if(!u)return;
-    const qty=Stock.quantity($('missing-qty').value);
-    if(qty===null){flash('累计数量请输入 0 到 99999 的整数。',true);focus('missing-qty',true);return;}
-    u.name=$('unknown-name').value.trim();u.category=$('unknown-category').value||autoCategoryByName(u.name)||'';u.note=$('unknown-note').value.trim();
-    const rRaw=$('unknown-retail').value.trim(),cRaw=$('unknown-cost').value.trim();
-    u.retail=rRaw===''||!Number.isFinite(Number(rRaw))?null:Number(rRaw);u.cost=cRaw===''||!Number.isFinite(Number(cRaw))?null:Number(cRaw);
-    const scanEditState=ensureScanEdit();scanEditState.name=u.name;scanEditState.retail=$('unknown-retail').value;scanEditState.cost=$('unknown-cost').value;
-    if(qty===0){
-      const code=missing;
-      stock.pending=stock.pending.filter(x=>x.code!==code);
-      stock.scanRows=(stock.scanRows??[]).filter(row=>!(row.code===code&&row.unknown));
-      stock.logs.unshift({code,mode:'note',from:'陌生商品累计数量改 0',to:'已清除陌生商品记录',time:new Date().toISOString()});
-      missing='';resetScanEdit();save();renderScanner();renderFloor();focus('barcode');flash('累计数量已改为 0，陌生商品记录已清除');return;
-    }
-    u.qty=qty;
-    let qtySet=false;for(const row of stock.scanRows??[])if(row.code===missing&&row.unknown){row.name=u.name||'';row.category=u.category||'未填品类';row.note=u.note;if(!qtySet){row.cumulative=qty;qtySet=true;}}
-    stock.logs.unshift({code:missing,mode:'note',from:'陌生商品补信息',to:(u.name||'陌生商品·待补信息')+' · '+(u.category||'未填品类')+' · 累计 '+qty+' 件'+(u.note?' · '+u.note:''),time:new Date().toISOString()});
-    const filled=u.name&&u.category&&u.retail!=null;
-    save();renderScanner();renderFloor();focus('barcode');flash(filled?'已补成真实商品「'+u.name+'」，标签新补录，继续扫就行':'陌生商品信息已保存，还差'+(!u.name?'名字':!u.category?'品类':'零售价')+'，补完就是新补录');return;
-  }
   if(f.id==='qty-form'){
     const n=Stock.quantity($('scan-qty').value);if(!n){flash('扫码入库请输入至少 1 件。',true);return;}
     draft.qty=n;submitScan('append');return;
@@ -1099,23 +1113,27 @@ document.addEventListener('submit',e=>{
   if(f.id==='unmatched-form'){
     const qty=Stock.quantity($('missing-qty').value);
     if(qty===null){flash('请输入 0 到 99999 的整数。',true);return;}
+    const snapUm=snapshotStock();
     if(qty===0){
       stock.pending=stock.pending.filter(u=>u.code!==missing);
       stock.scanRows=(stock.scanRows??[]).filter(r=>!(r.code===missing&&r.unknown));
-      scanNotice=null;save();missing='';resetScanEdit();renderScanner();renderFloor();focus('barcode');flash('累计数量已改为 0，陌生商品记录已清除');return;
+      if(!save()){restoreStock(snapUm);return;}
+      scanNotice=null;missing='';resetScanEdit();renderScanner();renderFloor();focus('barcode');flash('累计数量已改为 0，陌生商品记录已清除');return;
     }
     const existing=stock.pending.find(u=>u.code===missing);
     if(existing)existing.qty=qty;
     else if(!Stock.deferCode(stock,missing,qty)){flash('请核对件数',true);return}
     const latestRow=(stock.scanRows??[]).find(r=>r.code===missing&&r.unknown);
     if(latestRow)latestRow.cumulative=qty;
-    scanNotice={type:'unmatched',text:`${missing} · 累计 ${qty} 件，已记为陌生商品。`};save();
+    if(!save()){restoreStock(snapUm);return;}
+    scanNotice={type:'unmatched',text:`${missing} · 累计 ${qty} 件，已记为陌生商品。`};
     missing='';resetScanEdit();renderScanner();renderFloor();focus('barcode');return;
   }
   if(f.id==='hold-create'){
     const d=new FormData(f),raw=String(d.get('product')||'').trim();
     const amountRaw=String(d.get('amount')||'').trim(),amount=amountRaw===''?1:Stock.quantity(amountRaw);
     if(!raw||!amount){$('hold-create-error').textContent='写上品名，数量填 1 到 99999 件。';return;}
+    const snapHold=snapshotStock();
     let holdProduct=products.find(p=>raw===p.id||raw.startsWith(p.id+' ')||p.code===raw||p.name===raw);
     if(!holdProduct){const hits=products.filter(p=>p.name.includes(raw)||p.code.includes(raw)||p.id.toLowerCase().includes(raw.toLowerCase()));if(hits.length===1)holdProduct=hits[0];}
     if(!holdProduct){
@@ -1125,8 +1143,9 @@ document.addEventListener('submit',e=>{
       products.push(holdProduct);stock.catalog.push(holdProduct);
       if(holdProduct.category){stock.productCategories??={};stock.productCategories[id]=holdProduct.category;}
     }
-    if(!Stock.addHold(stock,holdProduct.id,amount,d.get('note'))){$('hold-create-error').textContent='数量填 1 到 99999 件。';return;}
-    save();renderScanner();showHolds();flash('挂单已保存：'+holdProduct.name+' '+amount+' 件',false,true);return;
+    if(!Stock.addHold(stock,holdProduct.id,amount,d.get('note'))){restoreStock(snapHold);$('hold-create-error').textContent='数量填 1 到 99999 件。';return;}
+    if(!save()){restoreStock(snapHold);$('hold-create-error').textContent=Store.lastError()?.message||'保存失败，挂单未保存。';return;}
+    renderScanner();showHolds();flash('挂单已保存：'+holdProduct.name+' '+amount+' 件',false,true);return;
   }
   if(f.id==='edit-form'){
     const row=Stock.commit(stock,{id:edit,zone:detailZone,value:$('edit-qty').value,mode:'edit'});
@@ -1180,18 +1199,21 @@ document.addEventListener('click',e=>{
   if(action==='gear-toggle'){e.stopPropagation();toggleGearMenu();return;}
   if(action==='gear-recon-action'){closeGearMenu();const fr=$('reconcile-frame');try{fr?.contentWindow?.postMessage({shishuAction:b.dataset.reconAct},location.origin);}catch{}return;}
   if(action==='places'){closeGearMenu();show('floor');flash('可在卖场工作台点击各货位查看与管理库存');return;}
-  if(action==='finish-scan-phase'){if(Store.setPhase(stock,'reviewing')&&save()){renderScanner();flash('已进入核对阶段，未扫码项已转为「漏扫」待核实；可去差异对账确认');}return;}
-  if(action==='resume-scan-phase'){if(Store.setPhase(stock,'scanning')&&save()){renderScanner();focusScanner();flash('已返回扫码阶段，可继续补扫');}return;}
+  if(action==='finish-scan-phase'){const s0=snapshotStock();if(Store.setPhase(stock,'reviewing')){if(!save()){restoreStock(s0);return;}renderScanner();flash('已进入核对阶段，未扫码项已转为「漏扫」待核实；可去差异对账确认');}return;}
+  if(action==='resume-scan-phase'){const s0=snapshotStock();if(Store.setPhase(stock,'scanning')){if(!save()){restoreStock(s0);return;}renderScanner();focusScanner();flash('已返回扫码阶段，可继续补扫');}return;}
   if(action==='archive-goto-recon'){detail.close();show('reconciliation');return;}
   if(action==='load-demo'){
     closeGearMenu();
-    if(Store.hasAnyWorkspaceData(stock)){if(!window.confirm('载入模拟示例数据会替换当前工作区（已有的真实历史记录会保留）。确定继续？'))return;}
-    if(Store.loadDemo(stock)){if(!Store.write(stock)){flash(Store.lastError()?.message||'保存失败',true);return;}location.reload();}else flash('模拟数据模块未就绪',true);
+    if(Store.hasRealWorkspaceData(stock)){flash(Store.lastError()?.message||'当前工作区已有正式商品、库存或进行中盘点，禁止用模拟数据覆盖。',true);return;}
+    if(Store.hasAnyWorkspaceData(stock)){if(!window.confirm('载入模拟示例数据会替换当前示例工作区（已有的真实历史记录会保留）。确定继续？'))return;}
+    const s0=snapshotStock();
+    if(Store.loadDemo(stock)){if(!Store.write(stock)){restoreStock(s0);flash(Store.lastError()?.message||'保存失败',true);return;}location.reload();}
+    else flash(Store.lastError()?.message||'模拟数据模块未就绪',true);
     return;
   }
   if(action==='archive-new'){showArchiveDialog();return;}
-  if(action==='round-pause'){if(Store.pauseRound(stock)&&save()){renderScanner();flash('已暂停本轮盘点，进度已保留，随时可续盘');}return;}
-  if(action==='round-resume'){if(Store.resumeRound(stock)&&save()){renderScanner();focusScanner();flash('已继续盘点');}return;}
+  if(action==='round-pause'){const s0=snapshotStock();if(Store.pauseRound(stock)){if(!save()){restoreStock(s0);return;}renderScanner();flash('已暂停本轮盘点，进度已保留，随时可续盘');}return;}
+  if(action==='round-resume'){const s0=snapshotStock();if(Store.resumeRound(stock)){if(!save()){restoreStock(s0);return;}renderScanner();focusScanner();flash('已继续盘点');}return;}
   if(action==='inventory'){openInventory();return;}
   if(action==='pending-list'){
     if(!leaveDraft())return;
@@ -1251,11 +1273,16 @@ document.addEventListener('click',e=>{
     if(curRd?.end||curRd?.voided||curRd?.archived){flash('本轮已结束并冻结，不能改扫码行。',true);return;}
     if(curRd?.paused){flash('本轮已暂停，请先点击「继续盘点」后再改扫码行。',true);return;}
     const rows=stock.scanRows??[],idx=rows.findIndex(r=>r.time===id);if(idx<0)return;const row=rows[idx];
-    if(action==='scan-row-delete'){if(!window.confirm('删除这一行扫码记录？数量会自动校准，差异页同步更新。'))return;adjustScanRow(row,-(row.qty||1));rows.splice(idx,1);}
-    else{const v=window.prompt('这一行改成几件？（0=删除）',String(row.qty||1));if(v===null)return;const n=Number(v);if(!Number.isInteger(n)||n<0||n>99999){flash('数量不对',true);return;}adjustScanRow(row,n-(row.qty||1));if(!n)rows.splice(idx,1);else row.qty=n;}
-    recalibrateScanRows(row.code);save();renderScanner();renderFloor();focus('barcode');flash('已校准，库存和差异页同步更新',false,true);return;
+    const snapRow=snapshotStock();
+    if(action==='scan-row-delete'){if(!window.confirm('删除这一行扫码记录？数量会自动校准，差异页同步更新。'))return;if(!adjustScanRow(row,-(row.qty||1))){restoreStock(snapRow);flash('数量超出范围。',true);return;}rows.splice(idx,1);}
+    else{const v=window.prompt('这一行改成几件？（0=删除）',String(row.qty||1));if(v===null)return;const n=Number(v);if(!Number.isInteger(n)||n<0||n>99999){flash('数量不对',true);return;}if(!adjustScanRow(row,n-(row.qty||1))){restoreStock(snapRow);flash('数量超出范围。',true);return;}if(!n)rows.splice(idx,1);else row.qty=n;}
+    recalibrateScanRows(row.code);
+    if(!save()){restoreStock(snapRow);return;}
+    const reviewNeed=stock.pendingLocationReview?.[products.find(x=>x.code===row.code)?.id];
+    renderScanner();renderFloor();focus('barcode');
+    flash(reviewNeed?`已校准；有 ${reviewNeed} 件减少涉及已分配货位，已标记货位待核`:'已校准，库存和差异页同步更新',!!reviewNeed,true);return;
   }
-  if(action==='edit-unknown'){missing=id;draft=null;renderScanner();focus('unknown-name');return;}
+  if(action==='edit-unknown'){const r0=(stock.scanRows??[]).find(r=>r.code===id&&r.unknown);if(r0){scanInlineEdit=r0.time;renderScanner();focus('inline-name',true);}else showProductEdit(id);return;}
   if(action==='scan-inline-open'){scanInlineEdit=id;renderScanner();focus('inline-name',true);return;}
   if(action==='scan-inline-cancel'){scanInlineEdit='';renderScanner();focus('barcode');return;}
   if(action==='scan-inline-save'){
@@ -1264,11 +1291,11 @@ document.addEventListener('click',e=>{
     const retailRaw=$('inline-retail').value.trim(),costRaw=$('inline-cost').value.trim();
     const retail=retailRaw===''?null:Number(retailRaw),cost=costRaw===''?null:Number(costRaw);
     if(!name||(retail!==null&&(!Number.isFinite(retail)||retail<0))||(cost!==null&&(!Number.isFinite(cost)||cost<0))){flash('品名和价格核对一下',true);return;}
+    const snapInl=snapshotStock();
     if(row.unknown){
       const u=(stock.pending??[]).find(x=>x.code===row.code);
       if(u){u.name=name;u.category=cat||autoCategoryByName(name)||'';u.retail=retail;u.cost=cost;}
       row.name=name;row.category=cat;
-      if(missing===row.code){const f=ensureScanEdit();f.name=name;f.category=cat;f.retail=retailRaw;f.cost=costRaw;}
     }else{
       const prod=products.find(x=>x.code===row.code);
       if(prod){prod.name=name;prod.scanName=name;prod.retail=retail;prod.cost=cost;(stock.productCategories??={})[prod.id]=cat;
@@ -1276,7 +1303,8 @@ document.addEventListener('click',e=>{
         }
       row.name=name;row.category=cat;
     }
-    scanInlineEdit='';save();renderScanner();renderFloor();focus('barcode');flash('已保存，实际库存和差异页同步',false,true);return;
+    if(!save()){restoreStock(snapInl);return;}
+    scanInlineEdit='';renderScanner();renderFloor();focus('barcode');flash('已保存，实际库存和差异页同步',false,true);return;
   }
   if(action==='scan-qty-plus'||action==='scan-qty-minus'){
     const curRd=stock.rounds?.at(-1);
@@ -1284,9 +1312,12 @@ document.addEventListener('click',e=>{
     if(curRd?.paused){flash('本轮已暂停，请先点击「继续盘点」。',true);return;}
     const rows=stock.scanRows??[],idx=rows.findIndex(r=>r.time===id);if(idx<0)return;const row=rows[idx];
     const delta=action==='scan-qty-plus'?1:-1;
-    if(delta<0&&(row.qty||1)<=1){if(!adjustScanRow(row,-1)){flash('数量超出范围。',true);return;}rows.splice(idx,1);}
-    else{if(!adjustScanRow(row,delta)){flash('数量超出范围。',true);return;}row.qty=(row.qty||1)+delta;}
-    recalibrateScanRows(row.code);save();renderScanner();renderFloor();focus('barcode');return;
+    const snapQty=snapshotStock();
+    if(delta<0&&(row.qty||1)<=1){if(!adjustScanRow(row,-1)){restoreStock(snapQty);flash('数量超出范围。',true);return;}rows.splice(idx,1);}
+    else{if(!adjustScanRow(row,delta)){restoreStock(snapQty);flash('数量超出范围。',true);return;}row.qty=(row.qty||1)+delta;}
+    recalibrateScanRows(row.code);
+    if(!save()){restoreStock(snapQty);return;}
+    renderScanner();renderFloor();focus('barcode');return;
   }
   if(action==='cancel-scan'){cancelScan();return;}
   if(action==='close-scanner'){closeScanner();return;}
@@ -1304,15 +1335,18 @@ document.addEventListener('click',e=>{
       zone=(already&&counted[0])||locations(stock,p).find(z=>shelves.includes(z))||'pending';
       if(already&&!stock.ledger&&!counted.length&&unassigned(stock,p.id)>=h.qty)zone='pending';
     }
+    const snapHA=snapshotStock();
     if(!Stock.applyHold(stock,id,zone,already,true)){
       const err=$('hold-create-error');if(err)err.textContent=already?'已录数量不够这件，先核对扫码记录再点。':'这件数量超过账面，先核对再点。';
       return;
     }
-    save();renderScanner();renderFloor();showHolds();
+    if(!save()){restoreStock(snapHA);return;}
+    renderScanner();renderFloor();showHolds();
     flash(already?'已核实：这件扫过了，不重复算':'已核实：这件算进本轮，实际库存和差异已同步',false,true);return;
   }
   if(action==='hold-cancel'||action==='hold-billed'){
-    if(Stock.closeHold(stock,id,action==='hold-billed'?'billed':'cancelled')){save();renderScanner();showHolds();}return;
+    const snapHC=snapshotStock();
+    if(Stock.closeHold(stock,id,action==='hold-billed'?'billed':'cancelled')){if(!save()){restoreStock(snapHC);return;}renderScanner();showHolds();}return;
   }
   if(action==='product-edit'){showProductEdit(id);return;}
   if(action==='rename-product'){startRenameProduct(id);return;}
@@ -1590,9 +1624,11 @@ addEventListener('message',e=>{
   if(e.data?.shishuNewArchive){showArchiveDialog();return;}
   if(e.data?.shishuCellEdit){
     const {code,field,value}=e.data.shishuCellEdit;
+    const snapCE=snapshotStock();
     const err=applyCellEdit(code,field,value);
-    if(err)flash(err,true);
-    else if(save())flash('已保存，六页同步');
+    if(err){flash(err,true);}
+    else if(save()){flash('已保存，六页同步');}
+    else{restoreStock(snapCE);}
     // 不重置 fr.src，通过 postMessage 就地刷新并保留筛选/滚动
     try{$('reconcile-frame').contentWindow?.postMessage({shishuRefresh:true},location.origin);}catch{}
     return;

@@ -95,11 +95,13 @@ function addLedgerCategory(){
   const value=$('ledger-new-cat')?.value.trim()||'';
   const error=ledgerCategoryError(value);
   if(error){$('ledger-cat-error').textContent=error;return;}
+  const snap=typeof snapshotStock==='function'?snapshotStock():null,prevCat=ledgerCat;
   stock.deletedCategories=(stock.deletedCategories??[]).filter(c=>c!==value);
   if(stock.categoryRenames)delete stock.categoryRenames[value];
   if(!categories.includes(value))(stock.customCategories??=[]).push(value);
   ledgerCat=value;
-  save();renderLedger();showLedgerCategoryManager();flash('品类已添加：'+value);
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);ledgerCat=prevCat;return;}
+  renderLedger();showLedgerCategoryManager();flash('品类已添加：'+value);
 }
 function renameLedgerCategory(oldName){
   if(!requireLedgerEdit())return;
@@ -109,6 +111,7 @@ function renameLedgerCategory(oldName){
   if(value===oldName){flash('品类名称没变');return;}
   const error=ledgerCategoryError(value,oldName);
   if(error){$('ledger-cat-error').textContent=error;return;}
+  const snap=typeof snapshotStock==='function'?snapshotStock():null,prevCat=ledgerCat;
   stock.deletedCategories=(stock.deletedCategories??[]).filter(c=>c!==value);
   const renames=stock.categoryRenames??={};
   for(const k of Object.keys(renames))if(k===oldName||renames[k]===oldName)delete renames[k];
@@ -123,12 +126,14 @@ function renameLedgerCategory(oldName){
   if(ledgerCat===oldName)ledgerCat=value;
   if(typeof categoryFilter!=='undefined'&&categoryFilter===oldName)categoryFilter=value;
   stock.logs.unshift({id:'',zone:null,mode:'category',from:oldName,to:value,time:new Date().toISOString()});
-  save();renderLedger();showLedgerCategoryManager();flash('一级品类已改名：'+oldName+' → '+value+'，二级保留');
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);ledgerCat=prevCat;return;}
+  renderLedger();showLedgerCategoryManager();flash('一级品类已改名：'+oldName+' → '+value+'，二级保留');
 }
 function restoreDeletedCategory(){
   if(!requireLedgerEdit())return;
   const b=stock.lastDeletedCategory;if(!b)return;
   if(!window.confirm('恢复上次删除的品类「'+b.name+'」和里面 '+b.products.length+' 款物品？'))return;
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   for(const p of b.products){if(products.some(x=>x.id===p.id)){/* 已有就跳过 */}else{const c=structuredClone(p);stock.catalog.push(c);products.push(c)}}
   Object.assign(stock.counts??={},b.counts||{});
   Object.assign(stock.unassigned??={},b.unassigned||{});
@@ -142,11 +147,13 @@ function restoreDeletedCategory(){
   stock.deletedCategories=(stock.deletedCategories||[]).filter(c=>c!==b.name);
   stock.lastDeletedCategory=null;ledgerCat='';if(typeof categoryFilter!=='undefined')categoryFilter='';
   stock.logs.unshift({id:'',zone:null,mode:'category',from:'恢复已删除品类',to:'恢复 '+b.name+' · '+b.products.length+' 款',time:new Date().toISOString()});
-  save();renderLedger();showLedgerCategoryManager();flash('已恢复品类「'+b.name+'」和 '+b.products.length+' 款物品');
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
+  renderLedger();showLedgerCategoryManager();flash('已恢复品类「'+b.name+'」和 '+b.products.length+' 款物品');
 }
 function autoClassifyAllProducts(){
   if(!requireLedgerEdit())return;
   if(!window.confirm('按品名关键词重新归类全部 '+products.length+' 款商品？只归到账面已有的品类，手动改过的也会被覆盖，认不出的留未填品类。'))return;
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   let changed=0;
   for(const p of products){
     const cat=autoCategoryByName(p.name)||'';
@@ -154,7 +161,8 @@ function autoClassifyAllProducts(){
     p.category=cat;(stock.productCategories??={})[p.id]=cat;
   }
   stock.logs.unshift({id:'',zone:null,mode:'category',from:'按品名自动归类',to:'共 '+products.length+' 款，改了 '+changed+' 款',time:new Date().toISOString()});
-  save();renderLedger();showLedgerCategoryManager();flash('已按品名自动归类：共 '+products.length+' 款，改了 '+changed+' 款');
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
+  renderLedger();showLedgerCategoryManager();flash('已按品名自动归类：共 '+products.length+' 款，改了 '+changed+' 款');
 }
 function deleteLedgerCategory(nameToDelete){
   if(!requireLedgerEdit())return;
@@ -164,6 +172,7 @@ function deleteLedgerCategory(nameToDelete){
   if(!window.confirm('删除品类「'+nameToDelete+'」？里面 '+victims.length+' 款物品会全部消失。'))return;
   if(!window.confirm('再确认一次：真的删除「'+nameToDelete+'」和里面 '+victims.length+' 款物品吗？删了不能撤销。'))return;
   const ids=new Set(victims.map(p=>p.id)),codes=new Set(victims.map(p=>p.code));
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   const keepBy=(obj,list)=>Object.fromEntries([...list].filter(id=>obj&&Object.hasOwn(obj,id)).map(id=>[id,structuredClone(obj[id])]));
   const frozenNow=stock.rounds?.at(-1)?.frozenPrices;
   stock.lastDeletedCategory={name:nameToDelete,time:new Date().toISOString(),products:structuredClone(victims),counts:keepBy(stock.counts,ids),unassigned:keepBy(stock.unassigned,ids),productCategories:keepBy(stock.productCategories,ids),productNotes:keepBy(stock.productNotes,ids),ledgerValues:keepBy(stock.ledger?.values,ids),holds:structuredClone((stock.holds||[]).filter(h=>ids.has(h.id))),frozenPrices:frozenNow?Object.fromEntries([...codes].filter(c=>Object.hasOwn(frozenNow,c)).map(c=>[c,structuredClone(frozenNow[c])])):{},custom:(stock.customCategories||[]).filter(c=>c===nameToDelete)};
@@ -185,7 +194,8 @@ function deleteLedgerCategory(nameToDelete){
   if(ledgerCat===nameToDelete)ledgerCat='';
   if(typeof categoryFilter!=='undefined'&&categoryFilter===nameToDelete)categoryFilter='';
   stock.logs.unshift({id:'',zone:null,mode:'category',from:nameToDelete,to:'已删除品类及 '+victims.length+' 款物品',time:new Date().toISOString()});
-  save();renderLedger();showLedgerCategoryManager();flash('品类「'+nameToDelete+'」和里面 '+victims.length+' 款物品已删除');
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return;}
+  renderLedger();showLedgerCategoryManager();flash('品类「'+nameToDelete+'」和里面 '+victims.length+' 款物品已删除');
 }
 /* 实盘数量属于本轮扫码结果：一律写本轮 scanCounts（差异/六页同步），不写实际库存 */
 function writeRoundActual(p,n){
@@ -208,15 +218,13 @@ function setLedgerActual(p,target){
     else if(p.locations?.[0])stock.counts[p.id][p.locations[0]]=target;
     else stock.unassigned[p.id]=target;
   }else{
+    // 第 8 条：减少数量涉及未知货位时不擅自扣指定货位；仅扣未分配数，不足部分标记货位待核
     let remove=-delta;
     const fromUnassigned=Math.min(remove,unassigned(stock,p.id));
     if(fromUnassigned){stock.unassigned[p.id]-=fromUnassigned;remove-=fromUnassigned;}
-    for(const z of locations(stock,p)){
-      if(!remove)break;
-      const n=count(stock,p.id,z);
-      if(n===null)continue;
-      const take=Math.min(remove,n);
-      stock.counts[p.id][z]=n-take;remove-=take;
+    if(remove>0){
+      stock.pendingLocationReview??={};
+      stock.pendingLocationReview[p.id]=(Number(stock.pendingLocationReview[p.id])||0)+remove;
     }
   }
   stock.logs.unshift({id:p.id,zone:null,before,after:target,mode:'edit',time:new Date().toISOString()});
@@ -296,17 +304,19 @@ function showPendingEdit(u){
     const nameValue=String(f.get('name')??'').trim();
     if(!nameValue){$('ledger-edit-error').textContent='品名不能为空。';return;}
     const top=String(f.get('category')??'').trim(),sub=String(f.get('subcategory')??'').trim();
+    const rRaw=String(f.get('retail')).trim(),cRaw=String(f.get('cost')).trim();
+    const retail=rRaw===''?null:Number(rRaw),cost=cRaw===''?null:Number(cRaw);
+    if((retail!==null&&(!Number.isFinite(retail)||retail<0))||(cost!==null&&(!Number.isFinite(cost)||cost<0))){$('ledger-edit-error').textContent='请核对零售价和进货价。';return;}
+    const snap=typeof snapshotStock==='function'?snapshotStock():null;
     u.style=String(f.get('style')??'').trim();u.name=nameValue;
     u.category=top?(sub&&sub!=='未细分'?top+'/'+sub:top):'';
     const qty=Stock.quantity(String(f.get('actual')??''));
     if(qty!==null)u.qty=qty;
-    const rRaw=String(f.get('retail')).trim(),cRaw=String(f.get('cost')).trim();
-    const retail=rRaw===''?null:Number(rRaw),cost=cRaw===''?null:Number(cRaw);
-    if((retail!==null&&(!Number.isFinite(retail)||retail<0))||(cost!==null&&(!Number.isFinite(cost)||cost<0))){$('ledger-edit-error').textContent='请核对零售价和进货价。';return;}
     u.retail=retail;u.cost=cost;
     u.note=String(f.get('note')??'').trim();
     for(const row of stock.scanRows??[])if(row.code===u.code){row.name=nameValue;row.category=u.category;}
-    save();detail.close();refreshAfterProductEdit();flash('已保存，六页同步');
+    if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);$('ledger-edit-error').textContent=Store.lastError()?.message||'保存失败，本次改动没有保存。';return;}
+    detail.close();refreshAfterProductEdit();flash('已保存，六页同步');
   });
   focus('detail-title');
 }
@@ -348,6 +358,7 @@ function saveProductEdit(form,id){
   if(actualRaw!==''&&actual===null)return error('实盘数量请输入 0 到 99999 的整数，还没盘就空着。');
   if(retail!==null&&(!Number.isFinite(retail)||retail<0))return error('请核对零售价。');
   if(cost!==null&&(!Number.isFinite(cost)||cost<0))return error('请核对进货价。');
+  const snap=typeof snapshotStock==='function'?snapshotStock():null;
   const before={name:p.name,category:productCategory(p),expected:p.expected,actual:initialActual,retail:p.retail};
   p.style=String(fields.get('style')??'').trim();
   p.name=nameValue;p.scanName=nameValue;p.retail=retail;p.cost=cost;
@@ -362,7 +373,8 @@ function saveProductEdit(form,id){
   for(const row of stock.scanRows??[])if(row.code===p.code){row.name=nameValue;row.category=category;row.book=expected;}
   stock.logs.unshift({id:p.id,zone:null,mode:'note',from:'改信息前：'+before.name+' · '+(before.category||'未填品类')+' · 账面 '+(before.expected??'无')+' · 实盘 '+(before.actual??'未盘')+' · 零售 '+before.retail,
     to:'改后：'+nameValue+' · '+(category||'未填品类')+' · 账面 '+(expected??'无')+' · 实盘 '+(actual??'未盘')+' · 零售 '+retail,time:new Date().toISOString()});
-  save();detail.close();refreshAfterProductEdit();flash('已保存，六页同步');
+  if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);return error(Store.lastError()?.message||'保存失败，本次改动没有保存。');}
+  detail.close();refreshAfterProductEdit();flash('已保存，六页同步');
 }
 
 /* ===== 单元格点改：每条记录每个位置点一下都能改，六页同一套 =====
@@ -415,8 +427,8 @@ function applyCellEdit(id,field,raw){
   else if(field==='location'){
     if(!p)return '陌生商品先补信息再放货位';
     const total=totals(stock,p).amount;
-    if(value==='pending'){p.locations=[];stock.counts[p.id]={};(stock.unassigned??={})[p.id]=total??0;}
-    else{p.locations=[value];stock.counts[p.id]=total===null?{}:{[value]:total};if(stock.unassigned)stock.unassigned[p.id]=0;}
+    if(value==='pending'){p.locations=[];stock.counts[p.id]={};stock.unassigned??={};if(total!==null)stock.unassigned[p.id]=total;else delete stock.unassigned[p.id];}
+    else{p.locations=[value];stock.counts[p.id]=total===null?{}:{[value]:total};if(stock.unassigned)delete stock.unassigned[p.id];}
   }
   else return '这个位置不能改';
   const catRow=p&&stock.catalog?.find(o=>o.id===p.id);
@@ -449,9 +461,11 @@ function startCellEdit(el){
   const finish=saveIt=>{
     if(done)return;done=true;
     if(!saveIt){el.innerHTML=old;delete el.dataset.editing;el.focus();return;}
+    const snap=typeof snapshotStock==='function'?snapshotStock():null;
     const err=applyCellEdit(id,field,input.value);
     if(err){flash(err,true);el.innerHTML=old;delete el.dataset.editing;return;}
-    save();refreshAfterProductEdit();flash('已保存，六页同步');
+    if(!save()){if(snap&&typeof restoreStock==='function')restoreStock(snap);el.innerHTML=old;delete el.dataset.editing;return;}
+    refreshAfterProductEdit();flash('已保存，六页同步');
   };
   input.addEventListener('keydown',e=>{
     if(e.key==='Enter'){e.preventDefault();finish(true);}
