@@ -69,7 +69,7 @@ const Stock = (() => {
   }
   function recordRoundScan(state,id,value){
     const round=state.rounds?.at(-1),n=quantity(value);
-    if(!round||round.archived||round.voided||round.end||round.paused||!getItem(id)||!n)return null;
+    if(!round||round.archived||round.voided||round.end||round.paused||round.phase==='idle'||!getItem(id)||!n)return null;
     round.scanCounts??={};
     const before=roundCount(state,id),after=(before??0)+n;
     if(after>99999)return null;

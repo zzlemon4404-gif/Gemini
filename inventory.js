@@ -47,18 +47,19 @@ function inventoryRowsAt(zone=''){
   const rows=products.filter(p=>!zone||locations(stock,p).includes(zone)).map(p=>{
     const total=zone?null:totals(stock,p);
     const expected=zone?expectedAt(stock,p,zone):currentExpected(stock,p);
-    const at=zone?count(stock,p.id,zone):total.amount;
-    const diff=zone?(expected===null||at===null?null:at-expected):total.diff;
     const pending=zone?0:unassigned(stock,p.id);
     const assigned=countedLocations(p);
     const places=zone?[zone]:assigned.length?assigned:locations(stock,p);
     const location=places.map(name).join('、');
     const place=pending?(assigned.length?`${location}、未放置区域`:'未放置区域'):location;
-    const service=isServiceProduct(p),servicePending=service&&!serviceProcessed(p);
-    const actual=servicePending?null:(service&&Stock.roundCount(stock,p.id)!=null?Stock.roundCount(stock,p.id):at);
-    const status=p.expected==null?'陌生商品':servicePending?'未处理':actual===null?'未盘':pending?'未放置':diff===null?'差异待定':diff>0?'超账面':'已盘';
-    return {key:p.id,p,name:p.name,code:p.code,category:productCategory(p)||'未填品类',expected,real:actual,at:actual,diff:servicePending?null:(service&&Stock.roundCount(stock,p.id)!=null&&expected!=null?Stock.roundCount(stock,p.id)-expected:diff),status,
-      partial:!zone&&total.coverage==='partial',pending,assigned,place,note:stock.productNotes?.[p.id]??''};
+    const confirmedVal=!zone&&stock.confirmedStock&&Object.hasOwn(stock.confirmedStock,p.code)?stock.confirmedStock[p.code]:(!zone&&p.actual!=null?p.actual:null);
+    const service=isServiceProduct(p),servicePending=service&&!serviceProcessed(p)&&confirmedVal===null;
+    const roundAct=service&&Stock.roundCount(stock,p.id)!=null?Stock.roundCount(stock,p.id):null;
+    const actual=zone?count(stock,p.id,zone):(confirmedVal!==null?confirmedVal:(servicePending?null:(roundAct!==null?roundAct:total.amount)));
+    const diff=zone?(expected===null||actual===null?null:actual-expected):(confirmedVal!==null&&expected!==null?confirmedVal-expected:(servicePending?null:(roundAct!==null&&expected!==null?roundAct-expected:total.diff)));
+    const status=p.expected==null?'陌生商品':servicePending?'未处理':actual===null?'未盘':(!zone&&pending&&confirmedVal===null)?'未放置':diff===null?'差异待定':diff>0?'超账面':'已盘';
+    return {key:p.id,p,name:p.name,code:p.code,category:productCategory(p)||'未填品类',expected,real:actual,at:actual,diff,status,
+      partial:!zone&&confirmedVal===null&&total.coverage==='partial',pending,assigned,place,note:stock.productNotes?.[p.id]??''};
   });
   if(!zone)rows.push(...stock.pending.map(r=>({key:`unknown:${r.code}`,p:null,name:r.name||'陌生商品·待补信息',code:r.code,category:r.category||'未填品类',
     expected:null,real:null,at:r.qty??null,diff:null,status:'陌生商品',partial:false,pending:0,assigned:[],place:'未放置区域',note:r.note||''})));
@@ -73,10 +74,10 @@ function inventoryBucket(row){
   if(row.pending>0)return 'pending';
   return shelves.find(id=>locations(stock,row.p).includes(id))||'pending';
 }
-/* 状态只剩五类：正常/盘盈/盘亏/漏扫/陌生商品 */
+/* 状态区分：正常/盘盈/盘亏/未盘(扫描中)/漏扫(待核对)/陌生商品 */
 function inventoryState(row){
   if(row.status==='陌生商品'||row.expected==null)return '陌生商品';
-  if(row.at===null)return '漏扫';
+  if(row.at===null){const r=stock.rounds?.at(-1);return r&&r.phase==='scanning'&&!r.end&&!r.voided?'未盘':'漏扫';}
   const diff=row.diff??(row.at-row.expected);
   return diff>0?'盘盈':diff<0?'盘亏':'正常';
 }
@@ -294,7 +295,7 @@ function renderInventory(){
       <th class="num stock-extra">零售价</th><th class="num stock-extra">门店会员价</th><th class="num stock-extra">进货价</th><th class="num stock-extra">实际金额</th></tr></thead>
       <tbody>${visible.map((row,i)=>inventoryRow(row,start+i+1,i===0&&!activeStockRow)).join('')||`<tr><td colspan="${stockShowMoney?13:9}" class="empty">${allRows.length?'当前筛选下没有商品':`<div class="empty-guide inline-empty"><strong>还没有实际库存数据</strong><p>先在「账面库存」导入 Excel，或载入模拟示例数据体验完整流程。</p><div class="actions">${btn('载入模拟示例数据','load-demo','','primary')}${btn('去账面库存导入','ledger')}</div></div>`}</td></tr>`}</tbody></table></div>
     ${inventoryPager(rows.length,start,start+visible.length,pageCount)}
-    </div></div>`+moreSettings(`<button type="button" id="places">管理货位</button>${btn('新增品类','stock-add-category')}<button type="button" data-action="stock-toggle-money" aria-pressed="${stockShowMoney}">${stockShowMoney?'隐藏金额列':'显示金额列'}</button><label class="filter-select" for="stock-sort">排序<select id="stock-sort">${opt('',sortMode,'默认顺序')}${opt('large',sortMode,'差异最大优先')}${opt('small',sortMode,'差异最小优先')}${opt('category',sortMode,'按品类')}</select></label><div class="more-category-totals">${renderCategoryTotals(rows)}</div>`);
+    </div></div>`;
 }
 
 function selectStockRow(row,toggle){

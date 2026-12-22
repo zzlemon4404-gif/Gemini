@@ -1368,3 +1368,55 @@ body > .bar .search{flex:0 1 190px;min-width:120px;margin-left:auto}
 .download-src-link:hover{background:#f0f0f0}
 .mark-invalidated{display:inline-block;margin-left:4px;padding:1px 5px;border-radius:3px;font-size:11px;background:#fffbeb;color:#92400e;border:1px solid #fcd34d;font-weight:600}
 
+/* ===== 2026-12-22 补充整改样式：统一右上小齿轮、扫描/核对双阶段、无闪烁冲突条、扁平历史列表 ===== */
+.gear-wrap{position:relative;flex:0 0 auto;display:inline-flex;align-items:center}
+.gear-btn{display:inline-flex!important;align-items:center;justify-content:center;width:34px!important;height:34px!important;min-height:34px!important;padding:0!important;border:1px solid #555!important;border-radius:4px!important;background:#222!important;color:#fff!important;font-size:17px!important;line-height:1!important;cursor:pointer}
+.gear-btn:hover,.gear-btn[aria-expanded="true"]{background:#fff!important;color:#111!important;border-color:#fff!important}
+.gear-popover{position:fixed;top:56px;right:12px;z-index:120;min-width:232px;max-width:90vw;padding:6px;background:#fff;color:#111;border:1px solid #bbb;border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.22);display:grid;gap:2px}
+.gear-popover[hidden]{display:none!important}
+.gear-section-label{padding:4px 10px 2px;font-size:11px;font-weight:700;color:#666;letter-spacing:.02em}
+.gear-item{display:flex!important;align-items:center;justify-content:space-between;width:100%!important;min-height:32px!important;padding:5px 10px!important;border:0!important;border-radius:4px!important;background:transparent!important;color:#111!important;font-size:13px!important;font-weight:400!important;text-align:left!important;cursor:pointer;text-decoration:none;box-sizing:border-box}
+.gear-item:hover{background:#f0f0f0!important}
+.gear-item.is-disabled{color:#888!important;cursor:not-allowed}
+.gear-item.gear-danger{color:#b91c1c!important;font-weight:600!important}
+.gear-item.gear-danger:hover{background:#fef2f2!important}
+.gear-inline-select{gap:8px}
+.gear-inline-select select{height:26px;padding:2px 6px;border:1px solid #ccc;border-radius:3px;background:#fff;font-size:12px}
+.gear-sep{border:0;border-top:1px solid #e5e7eb;margin:4px 0}
+.embedded-reconciliation #recon-gear-wrap{display:none!important}
+#desktop header nav button.nav-primary-action{background:#fff!important;color:#111!important;font-weight:700;border-radius:4px;margin-left:6px;padding:5px 12px!important;min-height:30px;border:1px solid #fff!important;white-space:nowrap}
+
+.storage-conflict-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 14px;margin-bottom:10px;border:1px solid #fca5a5;border-radius:4px;background:#fef2f2;color:#991b1b;font-size:13px;font-weight:600}
+.storage-conflict-banner[hidden]{display:none!important}
+.storage-conflict-banner .conflict-actions{display:inline-flex;gap:8px;flex-wrap:wrap}
+.storage-conflict-banner button{padding:4px 12px!important;min-height:30px!important;border:1px solid #ccc!important;border-radius:4px!important;background:#fff!important;color:#111!important;font-size:12.5px!important;font-weight:600!important}
+.storage-conflict-banner button.primary{background:#b91c1c!important;border-color:#b91c1c!important;color:#fff!important}
+
+.scan-phase-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:9px 12px;margin:0 0 10px;border:1px solid #d4d4d4;border-radius:4px;background:#fff;font-size:13px}
+.scan-phase-bar.is-reviewing{background:#fffbeb;border-color:#fcd34d}
+.scan-phase-stats{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.scan-phase-track{display:inline-block;width:120px;height:7px;background:#e5e7eb;border-radius:4px;overflow:hidden}
+.scan-phase-track i{display:block;height:100%;background:#111}
+.scan-phase-actions{display:inline-flex;align-items:center;gap:8px}
+.finish-scan-btn{background:#111!important;color:#fff!important;border:1px solid #111!important;font-weight:700!important;padding:6px 16px!important;border-radius:4px!important;cursor:pointer;white-space:nowrap}
+.finish-scan-btn:hover{background:#333!important}
+footer .finish-scan-btn{background:#fff!important;color:#111!important;border-color:#fff!important}
+footer .finish-scan-btn:hover{background:#e5e5e5!important}
+
+.recon-dual-progress{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.recon-dual-progress .progress{gap:8px;font-size:12.5px;white-space:nowrap}
+.recon-dual-progress .track{width:100px;background:#3a3a3a;height:7px;border-radius:4px;overflow:hidden}
+.recon-dual-progress .track i{background:#fff;display:block;height:100%}
+
+.sum-kpi-strip.compact{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.sum-kpi-strip.compact .sum-kpi{padding:7px 10px}
+.sum-kpi-strip.compact .sum-kpi b{font-size:15px}
+.sum-inline-pair{display:inline-flex;align-items:baseline;gap:4px;font-variant-numeric:tabular-nums}
+@media (max-width:1100px){.sum-kpi-strip.compact{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:680px){.sum-kpi-strip.compact{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.records-flat-table table{table-layout:auto!important;min-width:860px}
+.records-flat-table tr.round-row{cursor:pointer}
+.records-flat-table tr.round-row:hover td{background:#f5f5f5!important}
+.records-flat-table td small.meta{display:block;color:#666;font-size:11.5px;margin-top:2px}
+.records-flat-table td.num,.records-flat-table th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}

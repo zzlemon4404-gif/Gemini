@@ -162,11 +162,24 @@ document.addEventListener('click',e=>{
   const isRecon=!!document.querySelector('#desktop');
   const rd=isRecon?round:stock.rounds.at(-1);
   const w=isRecon?work:stock;
-  writeWorkbookFull(rd,{archiveName:w.archive?.name||'当前档案',pendingHoldIds:(w.holds||[]).filter(h=>h.status==='pending').map(h=>h.id)});
+  const arcName=isRecon&&typeof activeArchiveName!=='undefined'?activeArchiveName:(w.archive?.name||'当前档案');
+  writeWorkbookFull(rd,{archiveName:arcName,pendingHoldIds:(w.holds||[]).filter(h=>h.status==='pending').map(h=>h.id)});
   return;
  }
  if(e.target.closest('[data-export]')){
   const archive=!!document.querySelector('#desktop');
-  writeTable(archive?round.items:stock.rounds.at(-1).items.map(o=>{const p=Stock.products.find(p=>p.id===o.id);if(!p)return o;const r=[...o.r];r[4]=Stock.totals(stock,p).amount;return {...o,r}}),archive);
+  if(archive){
+   writeTable(round.items||[],true);
+  }else{
+   const sourceItems=(stock.rounds?.at(-1)?.items?.length?stock.rounds.at(-1).items:(stock.catalog||[]).map(p=>({code:p.code,id:p.id,style:p.style||'',memberPrice:p.memberPrice??null,r:['相符',p.name,p.category||'未填品类',p.expected,null,p.retail,p.cost,'','',stock.productNotes?.[p.id]||p.ledgerNote||'']})));
+   writeTable(sourceItems.map(o=>{
+    const p=Stock.products.find(p=>p.id===o.id||p.code===o.code);
+    if(!p)return o;
+    const r=[...o.r];
+    const confirmed=stock.confirmedStock&&Object.hasOwn(stock.confirmedStock,p.code)?stock.confirmedStock[p.code]:(p.actual!=null?p.actual:Stock.totals(stock,p).amount);
+    r[4]=confirmed;
+    return {...o,r};
+   }),false);
+  }
  }
 });

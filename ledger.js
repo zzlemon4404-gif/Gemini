@@ -199,12 +199,14 @@ function setLedgerActual(p,target){
   if(!delta&&before!==null)return;
   stock.counts[p.id]??={};stock.unassigned??={};
   if(before===null&&target===0){
-    stock.counts[p.id][p.locations?.[0]||'racket']=0;
+    if(p.locations?.[0])stock.counts[p.id][p.locations[0]]=0;
+    else stock.unassigned[p.id]=0;
   }else if(delta>0){
     const counted=locations(stock,p).filter(z=>count(stock,p.id,z)!==null);
     if(counted.length)stock.counts[p.id][counted[0]]+=delta;
     else if(unassigned(stock,p.id)>0)stock.unassigned[p.id]+=delta;
-    else stock.counts[p.id][p.locations?.[0]||'racket']=target;
+    else if(p.locations?.[0])stock.counts[p.id][p.locations[0]]=target;
+    else stock.unassigned[p.id]=target;
   }else{
     let remove=-delta;
     const fromUnassigned=Math.min(remove,unassigned(stock,p.id));
@@ -314,7 +316,7 @@ function refreshAfterProductEdit(){
   else if(page==='inventory')renderInventory();
   else if(page==='scan')renderScanner();
   else if(page==='records')renderRecords();
-  else if(page==='reconciliation'){const fr=$('reconcile-frame');fr.src=fr.src;}
+  else if(page==='reconciliation'){const fr=$('reconcile-frame');try{fr.contentWindow?.postMessage({shishuRefresh:true},location.origin);}catch{}}
   else if(page==='floor'&&detailZone)renderDetails();
   renderFloor();
 }
@@ -603,7 +605,7 @@ function renderLedger(){
   heading=heading.replace('<span class="row-stats" id="ledger-row-stats"></span>',ledgerReview?'<span class="row-stats">导入预览中</span>':`<span class="row-stats">共 <b>${matches.length}</b> 款 · 账面 <b>${matches.reduce((n,p)=>n+(p.expected??0),0)}</b> 件 · 实盘 <b>${matches.reduce((n,p)=>n+(ledgerRoundActual(p)??0),0)}</b> 件</span>`);
   $('ledger').innerHTML=heading+
     (ledgerNotice?`<p role="status" class="callout ledger-notice">${safe(ledgerNotice)}</p>`:'')+
-    (preview||tabs+body)+moreSettings(`${editable?btn('＋ 自定义品类','ledger-cat-add')+btn('管理品类','ledger-cat-manage'):''}${btn('导出账面库存(8列)','ledger-export-book8')}${btn('原库存记录','ledger-original')}<button id="link-import" class="quiet" ${editable?'':'disabled title="仅查看不能导入，切到可更改"'}>粘贴链接导入</button><button type="button" data-action="ledger-summary" ${editable?'':'disabled title="仅查看不能生成总结，切到可更改"'}>生成总结</button>`);
+    (preview||tabs+body);
 }
 
 function cancelLedgerAction(){
@@ -638,15 +640,25 @@ function ledgerAction(action,id){
   if(action==='ledger-confirm'&&ledgerReview){
     if(!requireLedgerEdit())return;
     const latest={...ledgerReview,time:new Date().toISOString()};
-    if(!latest.catalog.length)return;/* 异常行已在预览跳过，其余导入 */
-    const next=structuredClone(stock), active=next.rounds?.at(-1);
-    const activeScans=active?Object.values(active.scanCounts||{}).reduce((n,v)=>n+(Number(v)||0),0):0;
-    if(active&&!active.archived&&(activeScans||(next.scanRows||[]).length||active.end)){
-      const msg='重新导入会结束并归档当前第 '+active.id+' 轮，清空本轮 '+activeScans+' 件扫码；人工备注、分类覆盖和未核实挂单会按条码保留。确定继续吗？';
-      if(!window.confirm(msg))return;
+    if(!latest.catalog.length)return;
+    const next=structuredClone(stock);
+    const active=next.rounds?.at(-1);
+    const isDemoActive=!!next.isDemo;
+    const hasUnfinishedReal=!isDemoActive&&Store.hasActiveWork(next);
+    if(hasUnfinishedReal){
+      const msg='当前第 '+(active?.id||1)+' 轮盘点尚未结束。重新导入不会自动结束旧盘点或覆盖已确认库存，请先前往「差异对账」结束本轮盘点（或作废本轮）后再导入新账面。';
+      flash(msg,true);
+      openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">请先处理未完成的盘点</h1>${btn('关闭','close-detail')}</div><div class="dialog-body"><p>${safe(msg)}</p><div class="actions">${btn('去差异对账处理','reconciliation','','primary')}${btn('我知道了','close-detail')}</div></div>`);
+      return;
+    }
+    if(isDemoActive){
+      if(!window.confirm('当前页面显示的是模拟示例数据。确认用这份真实 Excel 文件替换示例工作区吗？（真实历史记录会保留，模拟数据不会混入正式数据。）'))return;
     }
     Store.restart(next,latest);
-    if(!Store.write(next)){location.reload();return}
+    if(!Store.write(next)){
+      flash(Store.lastError()?.message||'保存失败，本次导入没有生效。',true);
+      return;
+    }
     location.replace('./#ledger');location.reload();return;
   }
   if(['ledger-summary','ledger-freeze'].includes(action)&&!requireLedgerEdit())return;

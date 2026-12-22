@@ -16,21 +16,29 @@ const stock=Store.load();
 function frozenPrice(p){const f=stock.rounds.at(-1)?.frozenPrices?.[p.code];return f||{retail:p.retail,cost:p.cost}}
 function priceTag(p,n){const f=frozenPrice(p);return '<small class="meta prices">零售 '+Store.cash(f.retail)+(p.memberPrice!=null?'　会员 '+Store.cash(p.memberPrice):'')+'　进货 '+Store.cash(f.cost)+'　金额 '+(n==null||f.retail==null?'待定':Store.cash(n*f.retail))+'</small>'}
 function paintBalance(){
- const r=Store.sync(stock),list=r.items,known=list.filter(o=>o.r[3]!=null);
+ const r=Store.sync(stock);
+ const isIdle=!r||r.phase==='idle';
+ const list=isIdle?[]:(r.items||[]);
+ const known=list.filter(o=>o.r[3]!=null&&topCategory(o.r[2])!=='服务项');
  const context=$('inventory-context');
  if(context){
    const source=stock.ledger?.name;
-   context.innerHTML=`<span>盘点任务：<b>第 ${safe(r.id)} 轮</b></span><span>数据来源：<b title="${safe(source||'模拟数据')}">${source?'本机导入':(stock.isDemo?'模拟数据':'未导入')}</b></span>`;
+   context.innerHTML=`<span>盘点任务：<b>${isIdle?'待机':r.phase==='reviewing'?'核对中':'扫码中'}</b></span><span>数据来源：<b title="${safe(source||'模拟数据')}">${source?'本机导入':(stock.isDemo?'模拟数据':'未导入')}</b></span>`;
  }
  const progress=document.getElementById('roundProgress');
  if(progress){
-   const n=known.filter(o=>o.r[4]!=null).length;
-   const st=r.voided?'已作废':r.end?'已冻结':r.paused?'已暂停':(stock.isDemo?'模拟数据':'');
-   const badge=st?`<span class="nav-state-chip${r.paused?' is-paused':r.end?' is-frozen':r.voided?' is-void':' is-demo'}">${st}</span>`:'';
-   progress.innerHTML=badge+`<progress max="${known.length||1}" value="${n}"></progress> 已录 ${n} / ${known.length} 款`;
+   if(isIdle){
+     progress.innerHTML=`<span class="nav-state-chip is-frozen">待机</span>${stock.archives?.length?`历史 ${stock.archives.length} 条`:'未开始盘点'}`;
+   }else{
+     const n=known.filter(o=>o.r[4]!=null).length;
+     const unscanned=Math.max(0,known.length-n);
+     const st=r.voided?'已作废':r.end?'已冻结':r.paused?'已暂停':r.phase==='reviewing'?'核对中':(stock.isDemo?'模拟数据':'');
+     const badge=st?`<span class="nav-state-chip${r.paused?' is-paused':r.end?' is-frozen':r.voided?' is-void':r.phase==='reviewing'?' is-paused':' is-demo'}">${st}</span>`:'';
+     progress.innerHTML=badge+`<progress max="${known.length||1}" value="${n}"></progress> 已扫 ${n}/${known.length}${unscanned?` · 未扫 ${unscanned}`:''}`;
+   }
  }
 }
-paintBalance();if(!stock.revision)Store.write(stock);
+paintBalance();if(!stock.revision&&Store.hasAnyWorkspaceData(stock))Store.write(stock);
 renderArchiveLabel();
 const shelves=Object.keys(zones).filter(id=>id!=='checkout');
 const pendingItems=()=>products.filter(p=>unassigned(stock,p.id)>0);
@@ -39,7 +47,12 @@ let recordSearch='',recordDate='',recordModeFilter='',selectedArchiveId='',selec
 let recordSumSort='',recordSumDir='desc',recordSumSpecial='';
 let detailZone=null,selectedItem='',edit='',timer,backFromDialog=null;
 const detail=$('detail');
-function save(){paintBalance();Store.write(stock)}
+function save(){
+  paintBalance();
+  const ok=Store.write(stock);
+  if(!ok)flash(Store.lastError()?.message||'保存失败：浏览器本地存储不可写或存在冲突，本次改动没有保存。',true);
+  return ok;
+}
 function downloadBackup(){
   const raw=localStorage.getItem(Store.key)||JSON.stringify(stock);
   const blob=new Blob([raw],{type:'application/json'});
@@ -58,7 +71,7 @@ async function restoreBackup(file){
 function focus(id,select=false){const el=$(id);if(!el)return;el.focus({preventScroll:true});if(select)el.select();}
 const feedback=$('feedback');
 function flash(message,error=false,canUndo=false){
-  if(!error&&Store.writeFailed&&Store.writeFailed()){message='保存失败：浏览器存储已满，本次改动没有保存。';error=true;}
+  if(!error&&Store.writeFailed&&Store.writeFailed()){message=Store.lastError()?.message||'保存失败：浏览器存储已满或冲突，本次改动没有保存。';error=true;}
   const host=$('move-dialog').open?$('move-dialog'):detail.open?detail:document.body;
   host.appendChild(feedback);
   feedback.textContent=message;
@@ -92,7 +105,7 @@ const searchBox=$('search-text');
 const pageScroll={};
 let previousPage='floor';
 let routingReady=false;
-let reconciliationRound='',reconciliationArchive='';
+let reconciliationRound='',reconciliationArchive='',reconcileFrameLoaded=false,reconcileFrameQuery='';
 try {
   const view=JSON.parse(sessionStorage.getItem('shishu.inventory.view.v1')||'null');
   if(view&&typeof view==='object'){
@@ -115,25 +128,48 @@ function renderArchiveLabel(){
 }
 function showArchiveDialog(){
   const a=stock.archive||{};
-  const hasCur=!!(stock.ledger||(stock.catalog||[]).length);
-  openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">新建盘点档案</h1>${btn('关闭','close-detail')}</div>
-  <div class="dialog-body"><p class="muted">新建档案会把当前盘点轮次保存至「盘点记录」，并清理本轮扫码工作区；长期商品资料、货位、已确认库存、分类、备注、未完挂单和历史档案均保留。</p><form id="archive-form" class="ledger-edit-form">
-  <label>盘点名称<input name="name" maxlength="60" value="${safe(a.name||'')}" placeholder="例如：12月盘点（期初）" required></label>
-  <label>盘点日期<input name="date" type="date" value="${safe(a.date||todayStr())}"></label>
-  <div class="actions wide"><button type="submit" class="primary">归档并新建本轮</button>${!hasCur?btn('载入模拟示例数据','load-demo'):''}${btn('取消','close-detail')}</div>
+  const hasCur=Store.hasAnyWorkspaceData(stock);
+  const hasUnfinished=!stock.isDemo&&Store.hasActiveWork(stock);
+  if(hasUnfinished){
+    openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">当前有未完成盘点</h1>${btn('取消','close-detail')}</div>
+    <div class="dialog-body"><p>当前还有进行中的盘点未结束，新建盘点<strong>不会擅自将其标记为完成</strong>。请选择处理方式：</p>
+    <div class="actions wide">
+      ${btn('先去差异对账核对并结束','archive-goto-recon','','primary')}
+      <button type="button" id="archive-discard-btn" class="clear-all-btn">放弃当前未完成盘点并新建</button>
+      ${btn('取消','close-detail')}
+    </div></div>`);
+    const discardBtn=$('archive-discard-btn');
+    if(discardBtn)discardBtn.onclick=()=>openNewArchiveForm(a,hasCur,true);
+    focus('detail-title');
+    return;
+  }
+  openNewArchiveForm(a,hasCur,false);
+}
+function openNewArchiveForm(a,hasCur,discardUnfinished){
+  openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">新建盘点</h1>${btn('关闭','close-detail')}</div>
+  <div class="dialog-body"><p class="muted">${discardUnfinished?'已选择放弃当前未完成草稿（不会自动标记完成）；':'新建盘点会保留'}长期商品资料、货位、已确认库存、分类、备注、未完挂单及全部历史盘点记录。</p><form id="archive-form" class="ledger-edit-form">
+  <label>盘点名称<input name="name" maxlength="60" value="${safe(discardUnfinished?'':(a.name||''))}" placeholder="例如：12月月度盘点" required></label>
+  <label>盘点日期<input name="date" type="date" value="${safe(todayStr())}"></label>
+  <div class="actions wide"><button type="submit" class="primary">${discardUnfinished?'确认放弃草稿并新建':'开始新盘点'}</button>${!hasCur?btn('载入模拟示例数据','load-demo'):''}${btn('取消','close-detail')}</div>
   </form><p id="archive-error" class="warn" role="alert"></p></div>`);
   $('archive-form').addEventListener('submit',e=>{
     e.preventDefault();
     const name=String($('archive-form').elements.name.value||'').trim();
     const date=String($('archive-form').elements.date.value||todayStr());
     if(!name){$('archive-error').textContent='请填写盘点名称。';return;}
-    Store.newArchive(stock,{name,date});Store.write(stock);location.reload();
+    Store.newArchive(stock,{name,date},{archiveOld:false});
+    if(!Store.write(stock)){
+      $('archive-error').textContent=Store.lastError()?.message||'保存失败，请检查存储空间或冲突。';
+      return;
+    }
+    location.reload();
   });
   focus('detail-title');
 }
 function show(next,fromHistory=false){
   if(next===page&&!fromHistory){if(next==='records')renderRecords();return;}
   closeCheckoutMenu();
+  closeGearMenu();
   const openedRound=next==='reconciliation'?reconciliationRound:'';
   const changing=page!==next;
   if(changing){
@@ -143,7 +179,6 @@ function show(next,fromHistory=false){
       Object.assign(stock,updated);
       delete document.body.dataset.reconcileOpen;
       paintBalance();
-      if(!stock.revision)Store.write(stock);
     }
     renamingProduct='';
     pageScroll[page]=scrollY;
@@ -163,12 +198,26 @@ function show(next,fromHistory=false){
   if(next==='inventory')renderInventory();
   if(next==='ledger')renderLedger();
   if(next==='records')renderRecords();
-  if(next==='reconciliation'&&changing){
+  if(next==='reconciliation'){
     document.body.dataset.reconcileOpen='1';
-    const params=new URLSearchParams({embed:'1',ui:'7',v:'29'});
-    if(reconciliationRound)params.set('round',reconciliationRound);
-    if(reconciliationArchive)params.set('archive',reconciliationArchive);
-    $('reconcile-frame').src='./reconciliation.html?'+params.toString();
+    const fr=$('reconcile-frame');
+    const reqArchive=reconciliationArchive||'';
+    const reqRound=reconciliationRound||'';
+    const targetKey=reqArchive+'#'+reqRound;
+    if(!reconcileFrameLoaded){
+      const params=new URLSearchParams({embed:'1',ui:'8',v:'30'});
+      if(reqRound)params.set('round',reqRound);
+      if(reqArchive)params.set('archive',reqArchive);
+      fr.src='./reconciliation.html?'+params.toString();
+      reconcileFrameLoaded=true;
+      reconcileFrameQuery=targetKey;
+    }else{
+      // 保持 iframe 实例不重载，无闪烁就地刷新数据并保留筛选/滚动
+      try{
+        fr.contentWindow?.postMessage({shishuRefresh:true,archive:reqArchive,round:reqRound},location.origin);
+      }catch{}
+      reconcileFrameQuery=targetKey;
+    }
     reconciliationRound='';
     reconciliationArchive='';
   }
@@ -213,25 +262,81 @@ function openInventory(){
   show('inventory');
 }
 
-/* 六页同一位置的「更多 / 设置」：导入 Excel、导出 Excel 都收在这里，标题栏不再放 */
-function moreSettings(extra=''){
+/* 六页底部不再重复放更多/设置，统一收拢至右上角小齿轮 */
+function moreSettings(){return '';}
+function closeGearMenu(){
+  const pop=$('gear-popover'),b=$('gear-btn');
+  if(pop)pop.hidden=true;
+  if(b)b.setAttribute('aria-expanded','false');
+}
+function renderGearMenu(){
+  const pop=$('gear-popover');if(!pop)return;
   const editable=typeof ledgerEditable==='function'&&ledgerEditable();
-  return `<details class="more-settings"><summary aria-label="更多设置">⋯ 更多 / 设置</summary><div class="more-settings-panel">
-    <label class="file-label ${editable?'':'is-disabled'}" ${editable?'':'title="仅查看不能导入，先在账面库存页切到可更改"'}>导入 Excel 表格<input type="file" data-import-file accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values" ${editable?'':'disabled'}></label>
-    <button type="button" data-export-full>导出完整六表 (.xlsx)</button>
-    <button type="button" data-export>导出 Excel (.xlsx)</button>
-    <button type="button" data-action="load-demo">载入模拟示例数据</button>
-    <button type="button" data-action="backup">备份全部数据 (.json)</button>
-    <label class="file-label">恢复备份<input type="file" data-restore-file accept=".json,application/json"></label>
-    <a class="file-label download-src-link" href="./xingcheng-prototype-v1.3.zip" download>下载完整原型源码 (.zip)</a>${extra}
-    <div><strong>危险区</strong><small>清空当前档案的导入、扫码、挂单和全部记录，不生成模拟数据，不能撤销。${editable?'':'导入前先在账面库存页把权限切到「可更改」。'}</small></div>
-    ${btn('清空当前档案数据','clear-all','','clear-all-btn')}</div></details>`;
+  const pageItems=[];
+  if(page==='inventory'){
+    pageItems.push(
+      '<div class="gear-section-label">实际库存</div>',
+      '<button type="button" class="gear-item" data-action="places">管理货位（卖场工作台）</button>',
+      '<button type="button" class="gear-item" data-action="stock-add-category">新增品类</button>',
+      `<button type="button" class="gear-item" data-action="stock-toggle-money">${stockShowMoney?'隐藏金额列':'显示金额列'}</button>`,
+      `<label class="gear-item gear-inline-select" for="stock-sort"><span>排序</span><select id="stock-sort">${opt('',sortMode,'默认顺序')}${opt('large',sortMode,'差异最大优先')}${opt('small',sortMode,'差异最小优先')}${opt('category',sortMode,'按品类')}</select></label>`,
+      '<hr class="gear-sep">'
+    );
+  }else if(page==='scan'){
+    pageItems.push(
+      '<div class="gear-section-label">扫码录入</div>',
+      '<button type="button" class="gear-item" id="prefs">扫码设置</button>',
+      '<label class="gear-item file-label">导入旧扫码表<input type="file" data-import-scan accept=".xlsx,.csv"></label>',
+      '<hr class="gear-sep">'
+    );
+  }else if(page==='ledger'){
+    pageItems.push(
+      '<div class="gear-section-label">账面库存</div>',
+      '<button type="button" class="gear-item" data-action="ledger-categories">管理品类</button>',
+      '<button type="button" class="gear-item" data-action="ledger-export-book8">导出账面库存 (8列)</button>',
+      '<button type="button" class="gear-item" data-action="ledger-history">原库存记录</button>',
+      '<button type="button" class="gear-item" data-action="ledger-link-import">粘贴链接导入</button>',
+      '<button type="button" class="gear-item" data-action="ledger-summary">生成总结</button>',
+      '<hr class="gear-sep">'
+    );
+  }else if(page==='reconciliation'){
+    pageItems.push(
+      '<div class="gear-section-label">差异对账</div>',
+      '<button type="button" class="gear-item" data-action="gear-recon-action" data-recon-act="toggle-scope">切换异常项 / 完整盘点表</button>',
+      '<button type="button" class="gear-item" data-action="gear-recon-action" data-recon-act="show-events">操作流水</button>',
+      '<button type="button" class="gear-item" data-action="gear-recon-action" data-recon-act="show-history">本轮与历史</button>',
+      '<button type="button" class="gear-item gear-danger" data-action="gear-recon-action" data-recon-act="void-round">作废本轮并重开</button>',
+      '<hr class="gear-sep">'
+    );
+  }
+  const common=[
+    `<label class="gear-item file-label${editable?'':' is-disabled'}"${editable?'':' title="仅查看不能导入，先在账面库存页切到可更改"'}>导入 Excel 表格<input type="file" data-import-file accept=".xlsx,.csv,.tsv,text/csv,text/tab-separated-values"${editable?'':' disabled'}></label>`,
+    '<button type="button" class="gear-item" data-export-full>导出六表 (.xlsx)</button>',
+    '<button type="button" class="gear-item" data-export>导出 Excel (.xlsx)</button>',
+    '<button type="button" class="gear-item" data-action="load-demo">载入模拟示例数据</button>',
+    '<hr class="gear-sep">',
+    '<button type="button" class="gear-item" data-action="backup">备份全部数据 (.json)</button>',
+    '<label class="gear-item file-label">恢复备份<input type="file" data-restore-file accept=".json,application/json"></label>',
+    '<a class="gear-item download-src-link" href="./xingcheng-prototype-v1.3.zip" download>下载完整原型源码 (.zip)</a>',
+    '<hr class="gear-sep">',
+    '<button type="button" class="gear-item gear-danger" data-action="clear-all">清空五个工作页（保留历史）</button>'
+  ];
+  pop.innerHTML=[...pageItems,...common].join('');
+}
+function toggleGearMenu(){
+  const pop=$('gear-popover'),b=$('gear-btn');
+  if(!pop||!b)return;
+  const willOpen=pop.hidden;
+  if(willOpen)renderGearMenu();
+  pop.hidden=!willOpen;
+  b.setAttribute('aria-expanded',String(willOpen));
 }
 function renderFloor(){
   for(const b of [...markers,...quick.children])b.setAttribute('aria-pressed',String(b.dataset.id===zone));
   const coverage=shelves.map(id=>Stock.coverage(stock,id));
   const emptyGuide=!stock.ledger&&!(stock.catalog||[]).length;
-  $('status').innerHTML=`<strong class="accent">已盘区域 ${coverage.filter(s=>s==='已盘').length}</strong><span>部分已盘 ${coverage.filter(s=>s==='部分已盘').length}</span><span>未盘区域 ${coverage.filter(s=>s==='未盘').length}</span>${btn(`未放置区域 ${pendingItems().length} 款`,'pending-list','','quiet')}<span class="note">${emptyGuide?'还没有数据：点右上角「新建盘点」，再在账面库存导入 Excel。':(stock.archive?.name?(stock.archive.name+' · '+stock.archive.date):(stock.ledger?'本机导入 · 冻结快照':'未导入'))}</span>`;
+  const histTip=(stock.archives?.length&&emptyGuide)?`（已保留 ${stock.archives.length} 条历史记录）`:'';
+  $('status').innerHTML=`<strong class="accent">已盘区域 ${coverage.filter(s=>s==='已盘').length}</strong><span>部分已盘 ${coverage.filter(s=>s==='部分已盘').length}</span><span>未盘区域 ${coverage.filter(s=>s==='未盘').length}</span>${btn(`未放置区域 ${pendingItems().length} 款`,'pending-list','','quiet')}<span class="note">${emptyGuide?'当前无工作区数据'+histTip+'：点右上角「新建盘点」或在账面库存导入 Excel。':(stock.archive?.name?(stock.archive.name+' · '+stock.archive.date):(stock.ledger?'本机导入 · 冻结快照':(stock.isDemo?'模拟示例数据':'已确认库存')))}</span>`;
   const scanner=$('scanner');scanner.hidden=page!=='scan';
   if(page==='scan')renderScanner();
   const summary=$('region-summary');summary.hidden=!zone||zone==='checkout';
@@ -482,28 +587,48 @@ function scanCategoryChart(){
 function checkoutView(){
   const orders=openHolds();
   const round=stock.rounds?.at(-1);
-  const locked=!!(round?.end||round?.voided||round?.archived);
+  const isIdle=!round||round.phase==='idle';
+  const locked=isIdle||!!(round?.end||round?.voided||round?.archived);
   const paused=!!(!locked&&round?.paused);
-  const statusBanner=locked
-    ?`<div class="scan-paused-banner is-frozen"><span>本轮已结束并冻结，普通扫码与编辑已锁定。请前往「差异对账」确认同步或开启下一轮。</span>${btn('去差异对账','reconciliation','','primary')}</div>`
-    :paused
-    ?`<div class="scan-paused-banner"><span><strong>本轮已暂停</strong>${round.pausedAt?' · 暂停于 '+safe(round.pausedAt):''} · 当前进度已保留，暂停期间不接收扫码录入。</span>${btn('继续盘点','round-resume','','primary')}</div>`
-    :'';
-  const pauseBtn=(!locked&&!paused)?btn('暂停本轮','round-pause','','quiet pause-round-btn'):'';
+  const phase=isIdle?'idle':(round?.phase||'scanning');
+  const syncItems=isIdle?[]:(Store.sync(stock)?.items||[]);
+  const physicalKnown=syncItems.filter(o=>o.r[3]!=null&&topCategory(o.r[2])!=='服务项');
+  const scannedCount=physicalKnown.filter(o=>o.r[4]!=null).length;
+  const unscannedCount=Math.max(0,physicalKnown.length-scannedCount);
+  const covPct=physicalKnown.length?Math.round(100*scannedCount/physicalKnown.length):0;
+
+  let statusBanner='';
+  if(isIdle){
+    statusBanner=`<div class="scan-paused-banner is-frozen"><span>当前无进行中盘点，请前往「账面库存」导入 Excel 或点顶部「新建盘点」开始。</span>${btn('去账面库存','ledger','','primary')}</div>`;
+  }else if(round?.end||round?.voided||round?.archived){
+    statusBanner=`<div class="scan-paused-banner is-frozen"><span>本轮已结束并归档，扫码录入已锁定。</span>${btn('查看盘点记录','records','','primary')}</div>`;
+  }else if(paused){
+    statusBanner=`<div class="scan-paused-banner"><span><strong>本轮已暂停</strong>${round.pausedAt?' · 暂停于 '+safe(round.pausedAt):''} · 当前进度已保留，暂停期间不接收扫码录入。</span>${btn('继续盘点','round-resume','','primary')}</div>`;
+  }
+
+  const phaseBar=!isIdle&&!locked&&!paused?`<div class="scan-phase-bar${phase==='reviewing'?' is-reviewing':''}">
+    <div class="scan-phase-stats">
+      <span class="nav-state-chip${phase==='reviewing'?' is-paused':' is-demo'}">${phase==='reviewing'?'核对阶段':'扫码阶段'}</span>
+      <span>扫描覆盖 <b>${scannedCount} / ${physicalKnown.length}</b> SKU（${covPct}%）</span>
+      <span>未扫码 <b class="${unscannedCount?'warn-text':''}">${unscannedCount}</b> SKU</span>
+      <span class="scan-phase-track"><i style="width:${covPct}%"></i></span>
+    </div>
+    <div class="scan-phase-actions">
+      ${phase==='scanning'
+        ?`<button type="button" class="finish-scan-btn" data-action="finish-scan-phase">我扫完了</button>`
+        :`<button type="button" data-action="resume-scan-phase">继续补扫</button>${btn('去差异对账核对','reconciliation','','primary')}`}
+    </div>
+  </div>`:'';
+
+  const pauseBtn=(!locked&&!paused&&!isIdle)?btn('暂停本轮','round-pause','','quiet pause-round-btn'):'';
   const disabledAttr=(locked||paused)?'disabled':'';
-  const form=`<form class="scan-main-form" id="scan-form"><label class="scan-input-label" for="barcode">条码</label><input id="barcode" class="scan-main-input" inputmode="numeric" autocomplete="off" maxlength="40" required autofocus ${disabledAttr} placeholder="${paused?'已暂停，点上方「继续盘点」恢复录入':locked?'本轮已冻结，不可录入':'扫码枪扫这里，或输入条码按回车'}"><button class="primary scan-main-btn" ${disabledAttr}>记一行</button></form>`;
+  const form=`<form class="scan-main-form" id="scan-form"><label class="scan-input-label" for="barcode">条码</label><input id="barcode" class="scan-main-input" inputmode="numeric" autocomplete="off" maxlength="40" required autofocus ${disabledAttr} placeholder="${isIdle?'请先导入账面或新建盘点':paused?'已暂停，点上方「继续盘点」恢复录入':locked?'本轮已冻结，不可录入':'扫码枪扫这里，或输入条码按回车'}"><button class="primary scan-main-btn" ${disabledAttr}>记一行</button></form>`;
   const svcItems=serviceItems(),svcPending=servicePendingCount();
   const serviceBtn=svcItems.length?'<button type="button" class="service-main-btn'+(svcPending?' has-pending':'')+'" data-action="service-open" title="服务项不用扫码，点开填实盘数量">服务项处理'+(svcPending?'<span class="hold-count-badge">'+svcPending+'</span>':'')+'</button>':'';
   const holdBtn=orders?'<button type="button" class="hold-main-btn has-pending" data-action="holds" title="有挂单等着核实，点开处理">挂单未核实<span class="hold-count-badge">'+orders+'</span></button>':'<button type="button" class="hold-main-btn" data-action="holds" title="先拿货、后开单时用">新建挂单</button>';
-  /* 第二层干活区一行：扫码框+记一行+语音+图片+挂单+服务项+暂停本轮，黑白同高 */
   const workRow='<div class="scan-work-row">'+form+scanTalkPhoto()+holdBtn+serviceBtn+pauseBtn+'</div>';
-  const moreExtra='<button type="button" id="prefs">扫码设置</button>'
-    +'<label class="file-label">导入旧扫码表<input type="file" data-import-scan accept=".xlsx,.csv"></label>'
-    +(draft&&!missing?'<form class="entry scan-actions" id="qty-form"><label>手动追加<input id="scan-qty" class="quantity" inputmode="numeric" maxlength="5" value="1" required></label><button class="primary">追加</button>'+btn('完成','cancel-scan')+'</form>':'')
-    +btn('去差异对账看多了少了','reconciliation','','quiet');
-  return statusBanner+'<section class="scan-compact-log" aria-label="本轮扫码记录">'+scanRowsView()+'</section>'
-    +'<div class="scan-compact-input scan-hero">'+workRow+(missing?unknownEditor():'')+'</div>'
-    +moreSettings(moreExtra);
+  return statusBanner+phaseBar+'<section class="scan-compact-log" aria-label="本轮扫码记录">'+scanRowsView()+'</section>'
+    +'<div class="scan-compact-input scan-hero">'+workRow+(missing?unknownEditor():'')+'</div>';
 }
 function applyScanEditToProduct(p){
   const f=ensureScanEdit(),changes=[];
@@ -755,14 +880,14 @@ function roundStatus(r){return r.voided?'已作废':r.archived?'已归档':(r.en
 function allArchiveEntries(){
   const list=[];
   const curId=stock.archive?.id||'CURRENT';
-  const curRounds=stock.rounds||[];
-  const hasCur=!!(stock.ledger||(stock.catalog||[]).length||curRounds.some(r=>(r.items||[]).length));
+  const curRounds=(stock.rounds||[]).filter(r=>r&&r.phase!=='idle');
+  const hasCur=!!(curRounds.some(r=>(r.items||[]).length||r.source));
   if(hasCur){
     const lastR=curRounds.at(-1);
-    const st=lastR?.voided?'已作废':lastR?.archived?'已归档':lastR?.end?'已结束':lastR?.paused?'已暂停':'进行中';
+    const st=lastR?.voided?'已作废':lastR?.archived?'已归档':lastR?.end?'已结束':lastR?.paused?'已暂停':lastR?.phase==='reviewing'?'核对中':'进行中';
     list.push({
       id:curId,isCurrent:true,
-      name:stock.archive?.name||(stock.isDemo?'12月示例盘点（当前档案）':'当前盘点档案'),
+      name:stock.archive?.name||(stock.isDemo?'当前盘点（模拟数据）':'当前盘点'),
       date:stock.archive?.date||todayStr(),
       source:stock.ledger?.name||(stock.isDemo?'模拟数据':'未导入'),
       status:st,isDemo:!!stock.isDemo,
@@ -775,13 +900,13 @@ function allArchiveEntries(){
     });
   }
   for(const a of (stock.archives||[])){
-    if(a.id===curId&&hasCur)continue;
-    const rs=a.rounds||[];
+    const rs=(a.rounds||[]).filter(r=>r&&r.phase!=='idle');
+    if(!rs.length)continue;
     const lastR=rs.at(-1);
-    const st=rs.length&&rs.every(r=>r.voided)?'已作废':lastR?.archived||a.archivedAt?'已归档':lastR?.end?'已结束':'进行中';
+    const st=rs.every(r=>r.voided)?'已作废':lastR?.archived||a.archivedAt?'已归档':lastR?.end?'已结束':'进行中';
     list.push({
       id:a.id,isCurrent:false,
-      name:a.name||'未命名档案',
+      name:a.name||'未命名盘点',
       date:a.date||String(a.archivedAt||'').slice(0,10)||'—',
       source:a.ledger?.name||a.source||'历史快照',
       status:st,isDemo:!!a.isDemo,
@@ -796,24 +921,29 @@ function allArchiveEntries(){
   return list;
 }
 function findArchiveById(id){return allArchiveEntries().find(a=>String(a.id)===String(id))||null;}
+/* 补充整改第 5 条：扁平两级（历史记录列表 → 只读详情），隐藏技术 ID 与中间层 */
 function renderRecords(){
   Store.sync(stock);
   const archives=allArchiveEntries();
-  const danger=moreSettings();
-  const head=(stats,placeholder='搜索档案名称、日期或状态')=>`<div class="filter-bar" id="records-title" tabindex="-1"><form id="records-search-form" class="page-search" role="search"><input id="records-search-text" type="search" aria-label="搜索盘点记录" value="${safe(recordSearch)}" placeholder="${placeholder}"><button type="submit">搜索</button></form><span class="row-stats">${stats}</span></div>`;
-  const statusTabs=`<div class="tab-row record-status-tabs" role="group" aria-label="档案状态筛选"><span class="cat-label">状态</span>${['','进行中','已结束','已归档','已作废'].map(st=>`<button type="button" data-action="record-status-filter" data-id="${safe(st)}" aria-pressed="${recordStatusFilter===st}">${st||'全部状态'}</button>`).join('')}</div>`;
+  const flatRows=[];
+  for(const a of archives){
+    for(const r of (a.rounds||[]).slice().reverse()){
+      flatRows.push({arch:a,round:r});
+    }
+  }
+  const head=(stats,placeholder='搜索盘点名称、日期或来源')=>`<div class="filter-bar" id="records-title" tabindex="-1"><form id="records-search-form" class="page-search" role="search"><input id="records-search-text" type="search" aria-label="搜索盘点记录" value="${safe(recordSearch)}" placeholder="${placeholder}"><button type="submit">搜索</button></form><span class="row-stats">${stats}</span></div>`;
+  const statusTabs=`<div class="tab-row record-status-tabs" role="group" aria-label="记录状态筛选"><span class="cat-label">状态</span>${['','进行中','已结束','已归档','已作废'].map(st=>`<button type="button" data-action="record-status-filter" data-id="${safe(st)}" aria-pressed="${recordStatusFilter===st}">${st||'全部状态'}</button>`).join('')}</div>`;
   const catOf=o=>{const c=topCategory(o.r[2]);return c==='未填品类'?'__none__':c;};
   const catRow=list=>ledgerCategoryButtons(list,recordCatFilter,'record-cat',catOf);
   const itemsOf=r=>(r.items||[]).filter(o=>!recordCatFilter||catOf(o)===recordCatFilter);
   const rq=recordSearch.toLowerCase();
 
-  // 第3层：轮次详情（严格只读历史快照，7个子标签页）
+  // 第2层：只读详情（6个子标签页，无技术 ID）
   const activeArch=selectedArchiveId?findArchiveById(selectedArchiveId):null;
   const selRound=activeArch?(activeArch.rounds||[]).find(r=>String(r.id)===String(selectedRoundId)):null;
   if(activeArch&&selRound){
     const pendingHoldIds=(activeArch.holds||[]).filter(h=>h.status==='pending').map(h=>h.id);
     const frozenCat=recordCatFilter==='__none__'?'未填品类':recordCatFilter;
-    const day=(selRound.endedAt||selRound.end||selRound.start||'').slice(0,10);
     const stText=roundStatus(selRound);
     const scanLogs=selRound.frozenScanRows||(!activeArch.isCurrent?activeArch.scanRows:(selRound===stock.rounds?.at(-1)?(stock.scanRows||[]):[]));
     const fullItems=selRound.items||[];
@@ -821,22 +951,21 @@ function renderRecords(){
     const filteredItems=itemsOf(selRound).filter(matchText);
     const sum=typeof ShishuSummary!=='undefined'?ShishuSummary.compute(fullItems,{category:frozenCat,query:recordSearch,pendingHoldIds,sortBy:recordSumSort,sortDir:recordSumDir}):null;
     const st=roundStats({...selRound,items:filteredItems},pendingHoldIds);
-    const readOnlyNote=`<div class="record-readonly-banner${selRound.voided?' is-void':''}"><strong>历史快照 · 只读</strong><span>本视图展示冻结/归档时刻的盘点结果（含原账面、价格、品类与备注），不受当前商品资料修改影响，不可在本页直接编辑。</span>${selRound.voidReason?`<span class="void-reason-chip">作废原因：${safe(selRound.voidReason)}</span>`:''}</div>`;
-    const subTabs=[['summary','商品汇总'],['full','完整盘点表'],['diff','差异明细'],['book','账面快照'],['actual','实盘清单'],['scans','扫码流水'],['events','操作记录']];
-    const subTabBar=`<div class="record-subtabs" role="tablist" aria-label="轮次详情子视图">${subTabs.map(([k,label])=>`<button type="button" role="tab" aria-selected="${recordTab===k}" data-action="record-tab" data-id="${k}">${label}</button>`).join('')}</div>`;
+    const readOnlyNote=`<div class="record-readonly-banner${selRound.voided?' is-void':''}"><strong>只读历史快照</strong><span>展示归档时的原始账面、实盘、价格、品类与备注，不受后续修改影响。</span>${selRound.voidReason?`<span class="void-reason-chip">作废原因：${safe(selRound.voidReason)}</span>`:''}</div>`;
+    const subTabs=[['summary','商品汇总'],['full','完整盘点表'],['diff','差异明细'],['book','账面快照'],['scans','扫码流水'],['events','操作记录']];
+    const subTabBar=`<div class="record-subtabs" role="tablist" aria-label="记录详情子视图">${subTabs.map(([k,label])=>`<button type="button" role="tab" aria-selected="${recordTab===k}" data-action="record-tab" data-id="${k}">${label}</button>`).join('')}</div>`;
     let tabBody='';
     if(recordTab==='summary'&&sum){
       tabBody=ShishuSummary.renderSummaryTableHtml(sum,{sortBy:recordSumSort,sortDir:recordSumDir,clickable:true});
-    }else if(recordTab==='full'||recordTab==='diff'||recordTab==='actual'){
+    }else if(recordTab==='full'||recordTab==='diff'){
       const list=filteredItems.filter(o=>{
         if(recordTab==='diff'){const [k,, ,e,a]=o.r;return k!=='相符'&&!(e==null&&a==null);}
-        if(recordTab==='actual')return o.r[4]!=null;
         return true;
       });
       const trs=list.map(o=>{
         const [kind,titleText,cat,book,actual,retail,cost,hint,mark,note]=o.r;
         const isUnknown=kind==='陌生商品'||book==null;
-        const unverified=isUnknown||kind==='未处理'||kind==='差异待定'||actual==null;
+        const unverified=isUnknown||kind==='未处理'||kind==='差异待定'||kind==='未盘'||kind==='漏扫'||actual==null;
         const diff=unverified?null:actual-book;
         const diffLabel=diff==null?(isUnknown?'不计盈亏':'待定'):(diff>0?'+':'')+diff;
         const moneyLabel=diff==null?(isUnknown?'不计盈亏':'待定'):retail==null?'待定（缺价）':Store.cash(diff*retail);
@@ -859,44 +988,43 @@ function renderRecords(){
       tabBody=evs.length?`<ul class="log">${evs.map(e=>`<li><div><strong>${safe(e.text)}</strong><small class="meta">${safe(e.time)}</small></div></li>`).join('')}</ul>`:'<p class="empty">暂无操作记录</p>';
     }
     const openReconBtn=`<button type="button" data-action="round-reconcile" data-id="${safe(selRound.id)}" data-archive="${safe(activeArch.isCurrent?'':activeArch.id)}">在差异对账打开</button>`;
-    const exportBtn=`<button type="button" data-action="round-export-full" data-id="${safe(selRound.id)}" data-archive="${safe(activeArch.id)}">导出本轮六表 (.xlsx)</button>`;
+    const exportBtn=`<button type="button" data-action="round-export-full" data-id="${safe(selRound.id)}" data-archive="${safe(activeArch.id)}">导出六表 (.xlsx)</button>`;
+    const dateLabel=(selRound.endedAt||selRound.end||selRound.start||activeArch.date||'—').slice(0,10);
     $('records').innerHTML=
-      head(`${safe(activeArch.name)} · 第 ${selRound.id} 轮 · SKU <b>${st.skuCount}</b> · 账面 <b>${st.book}</b> 件 · 已确认实盘 <b>${st.actual}</b> 件 · 差异 <b>${st.diffItems.length}</b> 项`,'搜索品名、款号或条码')+
-      `<div class="tab-row records-toolbar">${btn('← 返回轮次列表','round-list')}<span class="record-breadcrumb">档案列表 / ${safe(activeArch.name)} / <strong>第 ${selRound.id} 轮</strong></span><span class="nav-state-chip${selRound.voided?' is-void':selRound.paused?' is-paused':selRound.end?' is-frozen':''}">${stText}</span><span>ID: ${safe(activeArch.id)}#R${selRound.id}</span><span>开始 ${safe(selRound.start||'—')}</span>${selRound.endedAt||selRound.end?`<span>结束 ${safe(selRound.endedAt||selRound.end)}</span>`:''}${selRound.syncedAt?`<span>同步 ${safe(selRound.syncedAt)}</span>`:''}${exportBtn}${openReconBtn}</div>`+
-      readOnlyNote+subTabBar+(recordTab!=='scans'&&recordTab!=='events'?catRow(fullItems):'')+tabBody+danger;
+      head(`${safe(activeArch.name)} · 账面 <b>${st.book}</b> 件 · 已确认实盘 <b>${st.actual}</b> 件 · 差异 <b>${st.netDiff>0?'+':''}${st.netDiff}</b> 件`,'搜索品名、款号或条码')+
+      `<div class="tab-row records-toolbar">${btn('← 返回历史列表','archive-list')}<span class="record-breadcrumb"><strong>${safe(activeArch.name)}</strong> · ${safe(dateLabel)}</span><span class="nav-state-chip${selRound.voided?' is-void':selRound.paused?' is-paused':selRound.end?' is-frozen':''}">${stText}</span>${activeArch.isDemo?'<span class="nav-state-chip is-demo">模拟数据</span>':''}${exportBtn}${openReconBtn}</div>`+
+      readOnlyNote+subTabBar+(recordTab!=='scans'&&recordTab!=='events'?catRow(fullItems):'')+tabBody;
     return;
   }
 
-  // 第2层：某档案下的轮次列表
-  if(activeArch){
-    const rs=(activeArch.rounds||[]).slice().reverse();
-    const pendingHoldIds=(activeArch.holds||[]).filter(h=>h.status==='pending').map(h=>h.id);
-    const visibleRounds=rs.filter(r=>!recordStatusFilter||roundStatus(r).includes(recordStatusFilter)).filter(r=>!rq||[String(r.id),'第 '+r.id+' 轮',roundStatus(r),(r.start||''),(r.endedAt||'')].some(v=>v.toLowerCase().includes(rq)));
-    const rows=visibleRounds.map(r=>{
-      const st=roundStats(r,pendingHoldIds),day=(r.endedAt||r.end||r.start||'').slice(0,10);
-      const stText=roundStatus(r);
-      return `<tr class="round-row" data-round-open="${r.id}" data-archive-id="${safe(activeArch.id)}" title="点开看只读详情"><td><strong>${safe(day||'—')}</strong><small class="meta">${safe(activeArch.id)}#R${r.id}</small></td><td>第 ${r.id} 轮</td><td><span class="nav-state-chip${r.voided?' is-void':r.paused?' is-paused':r.end?' is-frozen':''}">${stText}</span>${r.voidReason?`<small class="meta warn-text">原因：${safe(r.voidReason)}</small>`:''}</td><td class="num">${st.skuCount}</td><td class="num">${st.book}</td><td class="num">${st.actual}</td><td class="num">${st.diffItems.length}</td><td class="num ${st.netDiff>0?'gain':st.netDiff<0?'loss':''}">${st.netDiff>0?'+':''}${st.netDiff}</td><td class="num">${st.missingRetail?Store.cash(st.profit)+' <small class="warn-text">待定</small>':Store.cash(st.profit)}</td><td>${safe(r.syncedAt||'未同步')}</td><td>${btn('查看详情','round-open',r.id)}</td></tr>`;
-    }).join('');
-    $('records').innerHTML=
-      head(`${safe(activeArch.name)} · 共 <b>${rs.length}</b> 轮 · 来源 ${safe(activeArch.source)}（多轮记录独立保存，不累加冒充当前库存）`,'搜索轮次、日期或状态')+
-      `<div class="tab-row records-toolbar">${btn('← 返回档案列表','archive-list')}<span class="record-breadcrumb">档案列表 / <strong>${safe(activeArch.name)}</strong></span><span>档案 ID：${safe(activeArch.id)}</span><span>日期：${safe(activeArch.date)}</span>${activeArch.isDemo?'<span class="nav-state-chip is-demo">模拟数据</span>':''}</div>`+
-      statusTabs+
-      (rows?`<div class="table-wrap round-list-table"><table><thead><tr><th>日期 / ID</th><th>轮次</th><th>状态</th><th class="num">SKU数</th><th class="num">账面件数</th><th class="num">实盘件数</th><th class="num">差异项</th><th class="num">净差异</th><th class="num">零售差额(已知)</th><th>同步时间</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="empty">当前筛选下没有轮次记录</p>')+danger;
-    return;
-  }
-
-  // 第1层：盘点档案列表
-  const filteredArchives=archives.filter(a=>!recordStatusFilter||a.status.includes(recordStatusFilter)).filter(a=>!rq||[a.name,a.date,a.status,a.source,a.id].some(v=>String(v||'').toLowerCase().includes(rq)));
-  const archiveRows=filteredArchives.map(a=>{
-    const latest=a.rounds.filter(r=>!r.voided).at(-1)||a.rounds.at(-1);
-    const pendingHoldIds=(a.holds||[]).filter(h=>h.status==='pending').map(h=>h.id);
-    const st=latest?roundStats(latest,pendingHoldIds):{skuCount:0,book:0,actual:0,diffItems:[],profit:0,missingRetail:0,pending:false};
-    return `<tr class="archive-row" data-archive-open="${safe(a.id)}" title="点开查看该档案下全部轮次"><td><strong>${safe(a.name)}</strong>${a.isDemo?' <span class="nav-state-chip is-demo">模拟数据</span>':''}${a.isCurrent?' <span class="nav-state-chip is-frozen">当前</span>':''}<small class="meta">${safe(a.id)} · 来源：${safe(a.source)}</small></td><td>${safe(a.date)}</td><td><span class="nav-state-chip${a.status==='已作废'?' is-void':a.status==='已暂停'?' is-paused':a.status==='已结束'||a.status==='已归档'?' is-frozen':''}">${safe(a.status)}</span></td><td class="num">${a.rounds.length}</td><td class="num">${st.skuCount}</td><td class="num">${st.book}</td><td class="num">${st.actual}</td><td class="num">${st.diffItems.length}</td><td class="num">${st.missingRetail?Store.cash(st.profit)+' <small class="warn-text">含缺价待定</small>':Store.cash(st.profit)}</td><td>${btn('打开档案','archive-open',a.id)}</td></tr>`;
+  // 第1层：扁平历史记录列表（直接点击进只读详情，无技术 ID）
+  const visibleFlat=flatRows.filter(({arch,round:r})=>{
+    const stText=roundStatus(r);
+    if(recordStatusFilter&&!stText.includes(recordStatusFilter))return false;
+    const date=(r.endedAt||r.end||r.start||arch.date||'').slice(0,10);
+    return !rq||[arch.name,date,stText,r.source,arch.source].some(v=>String(v||'').toLowerCase().includes(rq));
+  });
+  const rowsHtml=visibleFlat.map(({arch,round:r})=>{
+    const pendingHoldIds=(arch.holds||[]).filter(h=>h.status==='pending').map(h=>h.id);
+    const st=roundStats(r,pendingHoldIds);
+    const date=(r.endedAt||r.end||r.start||arch.date||'—').slice(0,10);
+    const stText=roundStatus(r);
+    const diffStr=st.netDiff>0?'+'+st.netDiff:String(st.netDiff);
+    return `<tr class="round-row" data-round-open="${safe(r.id)}" data-archive-id="${safe(arch.id)}" title="点击查看只读详情">
+      <td><strong>${safe(arch.name)}</strong>${arch.isDemo?' <span class="nav-state-chip is-demo">模拟数据</span>':''}${arch.isCurrent?' <span class="nav-state-chip is-frozen">当前</span>':''}${r.voidReason?`<small class="meta warn-text">原因：${safe(r.voidReason)}</small>`:''}</td>
+      <td>${safe(date)}</td>
+      <td><span class="nav-state-chip${r.voided?' is-void':r.paused?' is-paused':r.end?' is-frozen':''}">${safe(stText)}</span></td>
+      <td class="num">${st.book}</td>
+      <td class="num">${st.actual}</td>
+      <td class="num ${st.netDiff>0?'gain':st.netDiff<0?'loss':''}">${diffStr}${st.uncountedSkus?`<small class="meta warn-text">未盘 ${st.uncountedSkus}</small>`:''}</td>
+      <td>${safe(r.source||arch.source||'—')}</td>
+      <td><button type="button" data-action="round-record-open" data-archive="${safe(arch.id)}" data-id="${safe(r.id)}">查看详情</button></td>
+    </tr>`;
   }).join('');
   $('records').innerHTML=
-    head(`共 <b>${archives.length}</b> 份盘点档案（列表仅展示各档案最新有效轮次口径，多轮不累加冒充当前库存）`)+
+    head(`共 <b>${flatRows.length}</b> 条盘点记录（点击直接查看只读详情，不含技术编号）`)+
     statusTabs+
-    (archiveRows?`<div class="table-wrap archive-list-table"><table><thead><tr><th>档案名称 / ID / 来源</th><th>盘点日期</th><th>状态</th><th class="num">轮次数</th><th class="num">SKU数</th><th class="num">账面件数</th><th class="num">已确认实盘</th><th class="num">差异项</th><th class="num">零售差额(已知)</th><th>操作</th></tr></thead><tbody>${archiveRows}</tbody></table></div>`:`<div class="empty-guide"><strong>还没有盘点档案</strong><p>你可以新建盘点并导入 Excel，或载入明确标注的「模拟数据」体验三级档案结构。</p><div class="actions">${btn('载入模拟示例数据','load-demo','','primary')}${btn('新建盘点档案','archive-new')}</div></div>`)+danger;
+    (rowsHtml?`<div class="table-wrap records-flat-table"><table><thead><tr><th>盘点名称</th><th>日期</th><th>状态</th><th class="num">账面件数</th><th class="num">已确认实盘</th><th class="num">确认差异</th><th>来源</th><th>操作</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`:`<div class="empty-guide"><strong>还没有盘点记录</strong><p>完成盘点结束归档后会自动保存在这里。清空五个工作页也不会删除已归档的历史记录。</p><div class="actions">${btn('载入模拟示例数据','load-demo','','primary')}${btn('新建盘点','archive-new')}</div></div>`);
 }
 
 // Only the submitted filter survives leaving the search field.
@@ -1009,8 +1137,8 @@ document.addEventListener('submit',e=>{
 
 document.addEventListener('click',e=>{
   if(!e.target.closest('#checkout-menu'))closeCheckoutMenu();
-  const archRow=e.target.closest('#records .archive-row');if(archRow&&!e.target.closest('button')){selectedArchiveId=archRow.dataset.archiveOpen;selectedRoundId='';recordSearch='';recordStatusFilter='';renderRecords();return;}
-  const roundRow=e.target.closest('#records .round-row');if(roundRow&&!e.target.closest('button')){if(roundRow.dataset.archiveId)selectedArchiveId=roundRow.dataset.archiveId;selectedRoundId=roundRow.dataset.roundOpen;recordTab='summary';recordCatFilter='';recordSearch='';renderRecords();return;}
+  if(!e.target.closest('#gear-wrap')&&!e.target.closest('.gear-wrap'))closeGearMenu();
+  const roundRow=e.target.closest('#records .round-row');if(roundRow&&!e.target.closest('button')){selectedArchiveId=roundRow.dataset.archiveId||'';selectedRoundId=roundRow.dataset.roundOpen||'';recordTab='summary';recordCatFilter='';recordSearch='';renderRecords();return;}
   const sumSortBtn=e.target.closest('#records [data-sum-sort]');if(sumSortBtn){const k=sumSortBtn.dataset.sumSort;if(recordSumSort===k)recordSumDir=recordSumDir==='asc'?'desc':'asc';else{recordSumSort=k;recordSumDir=k==='category'?'asc':'desc';}renderRecords();return;}
   const sumSpecialBtn=e.target.closest('#records [data-sum-special]');if(sumSpecialBtn){recordSumSpecial=sumSpecialBtn.dataset.sumSpecial||'';renderRecords();return;}
   const sumCatBtn=e.target.closest('#records [data-sum-cat]');if(sumCatBtn){const c=sumCatBtn.dataset.sumCat;recordCatFilter=c==='未填品类'?'__none__':c;recordTab='diff';renderRecords();return;}
@@ -1049,45 +1177,57 @@ document.addEventListener('click',e=>{
   if(action==='scan'||action==='open-scanner'){show('scan');focusScanner();return;}
   if(action==='undo-last'){feedback.hidden=true;undoLast();return;}
   if(action==='backup'){downloadBackup();return;}
+  if(action==='gear-toggle'){e.stopPropagation();toggleGearMenu();return;}
+  if(action==='gear-recon-action'){closeGearMenu();const fr=$('reconcile-frame');try{fr?.contentWindow?.postMessage({shishuAction:b.dataset.reconAct},location.origin);}catch{}return;}
+  if(action==='places'){closeGearMenu();show('floor');flash('可在卖场工作台点击各货位查看与管理库存');return;}
+  if(action==='finish-scan-phase'){if(Store.setPhase(stock,'reviewing')&&save()){renderScanner();flash('已进入核对阶段，未扫码项已转为「漏扫」待核实；可去差异对账确认');}return;}
+  if(action==='resume-scan-phase'){if(Store.setPhase(stock,'scanning')&&save()){renderScanner();focusScanner();flash('已返回扫码阶段，可继续补扫');}return;}
+  if(action==='archive-goto-recon'){detail.close();show('reconciliation');return;}
   if(action==='load-demo'){
-    if(stock.ledger||(stock.catalog||[]).length){if(!window.confirm('载入模拟示例数据会替换当前浏览器里的示例/当前工作区（建议先备份）。确定继续？'))return;}
-    if(Store.loadDemo(stock)){Store.write(stock);location.reload();}else flash('模拟数据模块未就绪',true);
+    closeGearMenu();
+    if(Store.hasAnyWorkspaceData(stock)){if(!window.confirm('载入模拟示例数据会替换当前工作区（已有的真实历史记录会保留）。确定继续？'))return;}
+    if(Store.loadDemo(stock)){if(!Store.write(stock)){flash(Store.lastError()?.message||'保存失败',true);return;}location.reload();}else flash('模拟数据模块未就绪',true);
     return;
   }
   if(action==='archive-new'){showArchiveDialog();return;}
-  if(action==='round-pause'){if(Store.pauseRound(stock)){save();renderScanner();flash('已暂停本轮盘点，进度已保留，随时可续盘');}return;}
-  if(action==='round-resume'){if(Store.resumeRound(stock)){save();renderScanner();focusScanner();flash('已继续盘点');}return;}
+  if(action==='round-pause'){if(Store.pauseRound(stock)&&save()){renderScanner();flash('已暂停本轮盘点，进度已保留，随时可续盘');}return;}
+  if(action==='round-resume'){if(Store.resumeRound(stock)&&save()){renderScanner();focusScanner();flash('已继续盘点');}return;}
   if(action==='inventory'){openInventory();return;}
   if(action==='pending-list'){
     if(!leaveDraft())return;
     stockZone='';query='';inventoryTab='pending';categoryFilter='';statusFilter='';checkedStock.clear();
     show('inventory');focus('inventory-title');return;
   }
-  if(action==='records-back'){if(selectedRoundId){selectedRoundId='';renderRecords();}else if(selectedArchiveId){selectedArchiveId='';renderRecords();}else show(previousPage);return;}
-  if(action==='archive-open'){selectedArchiveId=id;selectedRoundId='';recordSearch='';recordStatusFilter='';renderRecords();return;}
+  if(action==='records-back'){if(selectedRoundId){selectedRoundId='';selectedArchiveId='';renderRecords();}else show(previousPage);return;}
   if(action==='archive-list'){selectedArchiveId='';selectedRoundId='';recordSearch='';recordStatusFilter='';renderRecords();return;}
   if(action==='record-tab'){recordTab=id;renderRecords();return;}
   if(action==='record-status-filter'){recordStatusFilter=id;renderRecords();return;}
-  if(action==='round-open'){selectedRoundId=id;recordTab='summary';recordCatFilter='';recordSearch='';renderRecords();return;}
-  if(action==='round-list'){selectedRoundId='';recordCatFilter='';recordSearch='';renderRecords();return;}
+  if(action==='round-record-open'){selectedArchiveId=b.dataset.archive||'';selectedRoundId=id;recordTab='summary';recordCatFilter='';recordSearch='';renderRecords();return;}
   if(action==='round-reconcile'){reconciliationRound=id;reconciliationArchive=b.dataset.archive||'';show('reconciliation');return;}
   if(action==='round-export-full'){
     const arch=findArchiveById(b.dataset.archive);
     const rd=arch?(arch.rounds||[]).find(r=>String(r.id)===String(id)):stock.rounds.at(-1);
-    if(rd&&window.exportWorkbookFull){window.exportWorkbookFull(rd,{archiveName:arch?.name||'盘点档案',pendingHoldIds:(arch?.holds||[]).filter(h=>h.status==='pending').map(h=>h.id)});}
+    if(rd&&window.exportWorkbookFull){window.exportWorkbookFull(rd,{archiveName:arch?.name||'盘点记录',pendingHoldIds:(arch?.holds||[]).filter(h=>h.status==='pending').map(h=>h.id)});}
     return;
   }
   if(action==='records-clear-filters'){recordSearch='';recordDate='';recordZone='';recordItem='';recordModeFilter='';recordCatFilter='';recordStatusFilter='';renderRecords();focus('records-search-text');return;}
   if(action==='clear-all'){
-    openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">清空当前档案？</h1>${btn('取消','close-detail')}</div><div class="dialog-body"><p>导入的库存、扫码、挂单和全部记录都会删掉，不生成模拟数据，不能撤销。建议先到「更多 / 设置」备份全部数据。</p><div class="actions">${btn('继续清空','clear-all-step2','','clear-all-btn')}${btn('取消','close-detail')}</div></div>`);
+    closeGearMenu();
+    openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">清空五个工作页数据？</h1>${btn('取消','close-detail')}</div><div class="dialog-body"><p>将清空五个工作页数据：<strong>卖场货位、实际库存、扫码录入、账面库存、差异对账及汇总</strong>。<br><strong>保留全部历史盘点记录及界面按钮</strong>，不自动加载示例数据，不能撤销。</p><div class="actions">${btn('继续清空','clear-all-step2','','clear-all-btn')}${btn('取消','close-detail')}</div></div>`);
     return;
   }
   if(action==='clear-all-step2'){
-    openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">再确认一次</h1>${btn('取消','close-detail')}</div><div class="dialog-body"><p>真的清空当前档案吗？清空后不能撤销，页面会是空白，不会恢复任何模拟数据。</p><div class="actions">${btn('确认清空','clear-all-confirm','','clear-all-btn')}${btn('取消','close-detail')}</div></div>`);
+    openDialog(`<div class="dialog-head"><h1 id="detail-title" tabindex="-1">再确认一次</h1>${btn('取消','close-detail')}</div><div class="dialog-body"><p>确认清空五个工作页吗？历史盘点记录不会被删除，清空后不恢复任何模拟数据。</p><div class="actions">${btn('确认清空','clear-all-confirm','','clear-all-btn')}${btn('取消','close-detail')}</div></div>`);
     return;
   }
   if(action==='clear-all-confirm'){
-    Store.clearAll();location.hash='floor';location.reload();return;
+    const res=Store.clearAll(stock);
+    if(!res.ok){
+      detail.close();
+      flash(res.error?.message||'清空失败，原有数据未改动。',true);
+      return;
+    }
+    location.hash='floor';location.reload();return;
   }
   if(action==='ledger'){if(leaveDraft())show('ledger');return;}
   if(action==='reconciliation'){if(leaveDraft())show('reconciliation');return;}
@@ -1248,10 +1388,6 @@ document.addEventListener('change',e=>{
   else return;
   inventoryPage=1;
   renderInventory();focus(id);
-  if(id==='stock-sort'){
-    const panel=$('inventory').querySelector('.more-settings');if(panel)panel.open=true;
-    focus(id);
-  }
 });
 document.addEventListener('keydown',e=>{
   if(e.isComposing||e.keyCode===229)return;
@@ -1419,18 +1555,48 @@ addEventListener('popstate',e=>{
   if(next==='reconciliation')reconciliationRound=/^\d+$/.test(String(e.state?.shishuRound||''))?String(e.state.shishuRound):'';
   show(next,true);
 });
+addEventListener('shishu-storage-conflict',()=>{
+  let banner=$('storage-conflict-banner');
+  if(!banner){
+    banner=document.createElement('div');
+    banner.id='storage-conflict-banner';
+    banner.className='storage-conflict-banner';
+    banner.setAttribute('role','alert');
+    banner.innerHTML='<span>检测到其他标签页已修改数据，为避免丢失当前编辑未自动刷新。</span><span class="conflict-actions"><button type="button" id="main-conflict-refresh" class="primary">刷新查看最新数据</button><button type="button" id="main-conflict-dismiss">继续保留当前输入</button></span>';
+    document.querySelector('main')?.prepend(banner);
+    banner.querySelector('#main-conflict-refresh').onclick=()=>{
+      banner.hidden=true;
+      location.reload();
+    };
+    banner.querySelector('#main-conflict-dismiss').onclick=()=>{banner.hidden=true;};
+  }
+  banner.hidden=false;
+});
 addEventListener('message',e=>{
   if(e.origin!==location.origin||e.source!==$('reconcile-frame').contentWindow)return;
   if(e.data?.shishuUpdated){
     const updated=Store.load();
     for(const k of Object.keys(stock))delete stock[k];
     Object.assign(stock,updated);
+    lastInventoryRenderKey='';
     paintBalance();renderArchiveLabel();renderFloor();
+    if(page==='inventory')renderInventory();
+    if(page==='ledger')renderLedger();
+    if(page==='records')renderRecords();
+    if(page==='scan')renderScanner();
     return;
   }
   if(e.data?.shishuEdit){showProductEdit(e.data.shishuEdit);return;}
   if(e.data?.shishuNewArchive){showArchiveDialog();return;}
-  if(e.data?.shishuCellEdit){const{ code,field,value }=e.data.shishuCellEdit;const err=applyCellEdit(code,field,value);if(err)flash(err,true);else{save();flash('已保存，六页同步');}const fr=$('reconcile-frame');fr.src=fr.src;return;}
+  if(e.data?.shishuCellEdit){
+    const {code,field,value}=e.data.shishuCellEdit;
+    const err=applyCellEdit(code,field,value);
+    if(err)flash(err,true);
+    else if(save())flash('已保存，六页同步');
+    // 不重置 fr.src，通过 postMessage 就地刷新并保留筛选/滚动
+    try{$('reconcile-frame').contentWindow?.postMessage({shishuRefresh:true},location.origin);}catch{}
+    return;
+  }
   const next=e.data?.shishuNavigate;
   if(!['floor','scan','inventory','ledger','records'].includes(next))return;
   show(next);
@@ -1452,4 +1618,4 @@ document.addEventListener('click',e=>{
     z.hidden=false;z.querySelector('.zoom-close').focus();return;
   }
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){const z=document.getElementById('barcode-zoom');if(z&&!z.hidden){z.hidden=true;e.stopPropagation();}}},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const z=document.getElementById('barcode-zoom');if(z&&!z.hidden){z.hidden=true;e.stopPropagation();return;}const gp=document.getElementById('gear-popover');if(gp&&!gp.hidden&&typeof closeGearMenu==='function'){closeGearMenu();e.stopPropagation();}}},true);

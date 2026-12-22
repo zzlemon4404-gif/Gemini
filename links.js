@@ -12,7 +12,7 @@ function parseImport(matrix,header,codeCol,qtyCol,name){
   if(!row.some(v=>String(v??'').trim()))return;
   const val=(...names)=>names.map(h=>String(row[heads.indexOf(h)]??'').trim()).find(Boolean);
   const code=String(row[codeCol]??'').trim(),raw=String(row[qtyCol]??'').trim(),actual=Number(raw);
-  const prior=Stock.match(code),title=val('商品名称','品名','商品名')||prior?.name;
+  const prior=(typeof stock!=='undefined'&&stock?.isDemo)?null:Stock.match(code),title=val('商品名称','品名','商品名')||prior?.name;
   const retailRaw=val('门店零售价','零售价','销售价'),costRaw=val('平均进货价','进货价');
   const retail=retailRaw!=null&&retailRaw!==''?Number(retailRaw):(prior?.retail??null);
   const cost=costRaw!=null&&costRaw!==''?Number(costRaw):(prior?.cost??null);
@@ -36,7 +36,7 @@ function parseImport(matrix,header,codeCol,qtyCol,name){
   /* 毛重及后面的列不要（图片等不存），只留货号和门店会员价 */
   const source=exportHeaders.map(h=>row[heads.indexOf(h.split(/[（(]/)[0])]??'');
   const shortNote=/^[a-zA-Z0-9._-]{2,3}$/.test(code)?'（条码只有 '+code.length+' 位，扫码可能对不上，需手输核对）':'';
-  catalog.push({name:title,code,category,categoryPath:categoryLevels(category),retail,cost,memberPrice:Number.isFinite(memberPrice)&&memberPrice>=0?memberPrice:null,style:val('款号','货号')||'',ledgerNote:(val('备注')||'')+shortNote+priceNote,id,expected:actual,actual,locations:prior?.locations||[defaultArea(category)],source})
+  catalog.push({name:title,code,category,categoryPath:categoryLevels(category),retail,cost,memberPrice:Number.isFinite(memberPrice)&&memberPrice>=0?memberPrice:null,style:val('款号','货号')||'',ledgerNote:(val('备注')||'')+shortNote+priceNote,id,expected:actual,actual:prior?.actual??null,locations:prior?.locations?[...prior.locations]:[],source})
  });
  if(!catalog.length&&!errors.length)errors.push('未找到商品');
  return {values,catalog,errors,name}
